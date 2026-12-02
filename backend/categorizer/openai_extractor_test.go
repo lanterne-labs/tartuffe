@@ -1162,3 +1162,71 @@ tout en privilégiant une augmentation des années de cotisation plutôt qu'un r
 		}
 	}
 }
+
+// TestRemoteLLMExtractor_ScopeAndTimeQualifiers locks two qualifiers the audit
+// of 2026-12-02 found dropped (QUALIFIERS rule): a possessive that bounds the
+// scope (prod 331233 turned « une seule liste sur notre espace politique » into
+// « l'espace politique de la gauche », read as including LFI: false
+// contradiction 2563) and the time a refusal is made in (prod 308265 dropped
+// « dans un moment où la France est confrontée à de graves bouleversements »
+// from « je n'ai aucune envie de jouer au candidat »: false contradiction 2560).
+func TestRemoteLLMExtractor_ScopeAndTimeQualifiers(t *testing.T) {
+	llmtest.Setup(t)
+
+	extractorClient, err := NewOpenAIExtractorFromEnv()
+	if err != nil {
+		t.Fatalf("Failed to create OpenAI extractor: %v", err)
+	}
+	cases := []struct {
+		person, title, text string
+		about               []string // the fact checked contains one of these
+		keep                []string // and then must contain one of these
+		forbid              []string // and none of these
+	}{
+		{
+			person: "Raphaël Glucksmann",
+			title:  "Européennes : pour Raphaël Glucksmann, si rien ne change, la gauche court vers la débâcle",
+			text:   `Allez-vous présenter une liste aux européennes ? « Non, car nous ne présenterons pas une liste de plus. Nous n'irons pas pour diviser. Notre objectif est de fédérer. Aujourd'hui, si la gauche est fragmentée, ce n'est pas forcément lié à des questions de fond. Par exemple, qu'est-ce qui empêche Yannick Jadot et Benoît Hamon de s'unir, sur le fond ? Nous devons, ensemble, fixer une feuille de route collective. Si nous y arrivons, alors il faudra une seule liste sur notre espace politique », explique Raphaël Glucksmann, cofondateur de Place publique.`,
+			about:  []string{"seule liste"},
+			keep:   []string{"notre espace", "son espace", "leur espace", "sa famille", "son camp"},
+			forbid: []string{"de la gauche", "toute la gauche"},
+		},
+		{
+			person: "Dominique de Villepin",
+			title:  "Dominique de Villepin sur BFMTV",
+			text:   `Dominique de Villepin (@Villepin) a écrit sur X le 6 octobre 2026 : « Dans un moment où la France est confrontée à de graves bouleversements, je n'ai aucune envie de jouer au candidat ou à l'apprenti candidat. Nous devons unir nos forces et prendre nos responsabilités pour que la situation s'améliore avant le lancement de la campagne présidentielle. Entretien du 04.10.26 sur @BFMTV »`,
+			about:  []string{"candidat"},
+			keep:   []string{"moment", "bouleversement", "crise", "avant le lancement", "actuellement", "aujourd'hui"},
+		},
+	}
+	for _, c := range cases {
+		facts, err := extractorClient.ExtractFacts(context.Background(), c.person, extractor.ExtractedContent{
+			URL: "http://example.com/qualifiers", Title: c.title, Content: c.text,
+		})
+		if err != nil {
+			t.Fatalf("ExtractFacts(%s) failed: %v", c.person, err)
+		}
+		for i, f := range facts {
+			t.Logf("  %s [%d] %q", c.person, i+1, f.NormalizedFactText)
+			hay := strings.ToLower(f.NormalizedFactText)
+			if !containsAny(hay, c.about) {
+				continue
+			}
+			if !containsAny(hay, c.keep) {
+				t.Errorf("%s fact %d dropped the qualifier (one of %q): %q", c.person, i+1, c.keep, f.NormalizedFactText)
+			}
+			if containsAny(hay, c.forbid) {
+				t.Errorf("%s fact %d widened the scope (%q): %q", c.person, i+1, c.forbid, f.NormalizedFactText)
+			}
+		}
+	}
+}
+
+func containsAny(hay string, needles []string) bool {
+	for _, n := range needles {
+		if strings.Contains(hay, strings.ToLower(n)) {
+			return true
+		}
+	}
+	return false
+}

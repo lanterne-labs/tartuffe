@@ -106,6 +106,52 @@ func (s *PostgresStorer) ClearLateNewsPageDates(ctx context.Context, slack time.
 	return pages, sources, nil
 }
 
+// urlMonthNewsDate matches the news documents (alias sd) whose URL gives a
+// year and a month (/2022/09/) and whose date falls in another month: a date
+// of another part of the page, not its publication (Charlie Hebdo's articles
+// stored as 2021-07-05, audit 2026-12-02). A URL with a full date is left to
+// the other repairs.
+const urlMonthNewsDate = `sd.source_type = 'news' AND sd.published_at IS NOT NULL
+	AND sd.url ~ '/(19|20)[0-9]{2}/(0[1-9]|1[0-2])/'
+	AND to_char(sd.published_at AT TIME ZONE 'UTC', 'YYYY/MM') <> substring(sd.url FROM '/((?:19|20)[0-9]{2}/(?:0[1-9]|1[0-2]))/')`
+
+// ClearURLMonthNewsPageDates removes the dates of the news pages dated
+// outside the year and month their URL gives (urlMonthNewsDate), with the
+// dates their fact sources took from them, for ListUndatedNewsPages to date
+// again. With apply false it only counts. Returns the pages and the fact
+// sources concerned.
+func (s *PostgresStorer) ClearURLMonthNewsPageDates(ctx context.Context, apply bool) (pages, sources int64, err error) {
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(DISTINCT sd.url), count(fs.id)
+		FROM source_documents sd
+		LEFT JOIN fact_sources fs ON fs.source_type = 'news' AND fs.source_url = sd.url AND fs.published_at = sd.published_at
+		WHERE `+urlMonthNewsDate).Scan(&pages, &sources); err != nil {
+		return 0, 0, fmt.Errorf("counting the news page dates outside their URL month: %w", err)
+	}
+	if !apply {
+		return pages, sources, nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("clearing the news page dates outside their URL month: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `
+		UPDATE fact_sources fs SET published_at = NULL
+		FROM source_documents sd
+		WHERE fs.source_type = 'news' AND fs.source_url = sd.url AND fs.published_at = sd.published_at
+			AND `+urlMonthNewsDate); err != nil {
+		return 0, 0, fmt.Errorf("clearing the fact source dates outside their URL month: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE source_documents sd SET published_at = NULL WHERE `+urlMonthNewsDate); err != nil {
+		return 0, 0, fmt.Errorf("clearing the document dates outside their URL month: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, fmt.Errorf("clearing the news page dates outside their URL month: %w", err)
+	}
+	return pages, sources, nil
+}
+
 // relativeNewsDate matches the news documents (alias sd) dated from a search
 // result's label in weeks, months or years ("il y a 1 mois"): their date is
 // the moment of the search minus a whole number of weeks (up to five) or of

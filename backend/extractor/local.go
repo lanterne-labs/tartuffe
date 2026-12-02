@@ -110,10 +110,9 @@ func (e *localExtractor) fetchAndExtract(ctx context.Context, url string, parsed
 		Content: stripTrailingSidebarSections(stripLeadBeforeTitle(content, result.Metadata.Title)), // the ticker above the title, the sidebar below the body
 	}
 	// A page's date before the web is a placeholder (facebook video pages
-	// carry 2001-01-01), not a publication date.
-	if d := result.Metadata.Date; !d.IsZero() && d.Year() >= earliestPageYear {
-		out.DatePublished = &d
-	}
+	// carry 2001-01-01), not a publication date; a date in a link is the
+	// linked page's (pageDate).
+	out.DatePublished = pageDate(body)
 
 	log.Debug().
 		Str("url", url).

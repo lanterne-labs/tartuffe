@@ -1455,3 +1455,26 @@ cases:
     notes: "Neither is a pledge; the second says the decision is not taken. Prod 2482."
     date_a: "2022-09-17"
     date_b: "2022-11-12"
+
+  # ---- Audit of 2026-12-02.
+  # ---- Not playing the candidate NOW is no refusal to run (date_only_no_commitment, widened).
+  - name: "FP_2560_villepin_not_now_in_the_crisis"
+    fact_a: "Dominique de Villepin déclare, dans un moment où la France est confrontée à de graves bouleversements, n'avoir aucune envie de jouer au candidat ou à l'apprenti candidat."
+    fact_b: "Dominique de Villepin a répété sur France Inter, le 3 novembre 2026, son désir de se lancer dans la course à l'élection présidentielle de 2027."
+    claimed_reason: "Villepin disait début octobre 2026 n'avoir aucune envie de jouer au candidat, puis affirme début novembre son désir de se lancer dans la course présidentielle."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "Tweet of 6 Oct 2026 (BFMTV interview): « Dans un moment où la France est confrontée à de graves bouleversements, je n'ai aucune envie de jouer au candidat … Nous devons unir nos forces … avant le lancement de la campagne présidentielle »: not now, in the crisis. The stored fact had dropped the time; the golden keeps it, as the widened QUALIFIERS rule now asks. Prod 2560."
+    date_a: "2026-10-04"
+    date_b: "2026-11-03"
+
+  # ---- Not having ANNOUNCED a candidacy does not deny an intention to run.
+  - name: "FP_2559_villepin_not_announced"
+    fact_a: "Dominique de Villepin a affirmé qu'il se présenterait en tout état de cause malgré des sondages modestes."
+    fact_b: "Dominique de Villepin a déclaré n'avoir pas annoncé sa candidature à l'élection présidentielle de 2027, estimant qu'annoncer d'ores et déjà une candidature priverait le rassemblement de sens."
+    claimed_reason: "Il affirme se présenter en tout état de cause, puis déclare ne pas avoir annoncé sa candidature, ce qui nie sa propre déclaration antérieure."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "A is a blog's paraphrase (librejournal, no quote); B (franceinfo, 13 Jul 2026): « Il ne vous a pas échappé que je n'ai pas annoncé ma candidature. Quel sens aurait le rassemblement si j'annonçais d'ores et déjà une candidature ? ». An announcement is a formal act: saying it has not happened does not deny the intention. Prod 2559."
+    date_a: "2026-06-06"
+    date_b: "2026-07-13"
