@@ -63,14 +63,53 @@ func DateFromURL(u string, now time.Time) *time.Time {
 // page's update or the day it was served (blast-info.fr 2024 articles dated
 // 2026-10-29, pcf.fr's site-wide 2024-11-01 on a 2023 statement; 149 pages,
 // audit 2026-11-04c), so the URL or the search date is used instead.
+//
+// A URL that gives only a year and a month (charliehebdo.fr/2022/09/...)
+// bounds the date too: a page date outside that month is a date of another
+// part of the page (the sidebar, the latest issues), and the search date is
+// used when it falls in that month, else the month's first day. Charlie
+// Hebdo's articles of 2021 to 2023 were stored as 2021-07-05 (audit
+// 2026-12-02).
 func documentDate(page, search *time.Time, url string, windowEnd *time.Time, now time.Time) *time.Time {
-	if page != nil && !LateForWindow(*page, windowEnd) {
+	month := MonthFromURL(url, now)
+	if page != nil && !LateForWindow(*page, windowEnd) && inMonth(*page, month) {
 		return page
 	}
 	if d := DateFromURL(url, now); d != nil {
 		return d
 	}
+	if month != nil && (search == nil || !inMonth(*search, month)) {
+		return month
+	}
 	return search
+}
+
+// urlYearMonth is a /YYYY/MM/ segment of a URL that carries no day.
+var urlYearMonth = regexp.MustCompile(`/((?:19|20)\d{2})/(0[1-9]|1[0-2])/`)
+
+// MonthFromURL returns the first day of the year and month written in the
+// URL as /YYYY/MM/, or nil when it has none (or one after now).
+func MonthFromURL(u string, now time.Time) *time.Time {
+	sm := urlYearMonth.FindStringSubmatch(u)
+	if sm == nil {
+		return nil
+	}
+	year, _ := strconv.Atoi(sm[1])
+	month, _ := strconv.Atoi(sm[2])
+	t := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
+	if year < earliestURLYear || t.After(now) {
+		return nil
+	}
+	return &t
+}
+
+// inMonth reports whether d falls in the month that starts at month (always
+// true when month is nil).
+func inMonth(d time.Time, month *time.Time) bool {
+	if month == nil {
+		return true
+	}
+	return d.Year() == month.Year() && d.Month() == month.Month()
 }
 
 // LateForWindow reports whether date falls after the end of the search
@@ -78,4 +117,10 @@ func documentDate(page, search *time.Time, url string, windowEnd *time.Time, now
 // the page's publication. A nil or zero windowEnd is never late.
 func LateForWindow(date time.Time, windowEnd *time.Time) bool {
 	return windowEnd != nil && !windowEnd.IsZero() && date.After(windowEnd.Add(SearchWindowSlack))
+}
+
+// InURLMonth reports whether d falls in the year and month the URL gives
+// (true when the URL gives none).
+func InURLMonth(d time.Time, u string, now time.Time) bool {
+	return inMonth(d, MonthFromURL(u, now))
 }

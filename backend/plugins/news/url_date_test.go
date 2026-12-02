@@ -84,3 +84,27 @@ func TestDocumentDateDropsAPageDateAfterTheWindow(t *testing.T) {
 		t.Fatalf("an old page found by a later window keeps its date: got %v", got)
 	}
 }
+
+// A URL with a year and a month bounds the page date: Charlie Hebdo's pages
+// took a date of their sidebar (2021-07-05 on articles of 2022 and 2023,
+// audit 2026-12-02).
+func TestDocumentDateKeepsTheURLMonth(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	u := "https://charliehebdo.fr/2022/09/politique/gauche/francois-ruffin-je-ne-veux-pas-quon-abandonne/"
+	sidebar := time.Date(2021, 7, 5, 0, 0, 0, 0, time.UTC)
+	inSeptember := time.Date(2022, 9, 14, 0, 0, 0, 0, time.UTC)
+	reindexed := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+	if got := documentDate(&sidebar, &inSeptember, u, nil, now); !got.Equal(inSeptember) {
+		t.Fatalf("page date outside the URL month, search inside: got %v", got)
+	}
+	if got := documentDate(&sidebar, &reindexed, u, nil, now); !got.Equal(time.Date(2022, 9, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("page and search outside the URL month: got %v", got)
+	}
+	ok := time.Date(2022, 9, 23, 0, 0, 0, 0, time.UTC)
+	if got := documentDate(&ok, &reindexed, u, nil, now); !got.Equal(ok) {
+		t.Fatalf("page date inside the URL month is kept: got %v", got)
+	}
+	if got := documentDate(&sidebar, &reindexed, "https://example.org/2099/01/x", nil, now); !got.Equal(sidebar) {
+		t.Fatalf("a month after now is no date: got %v", got)
+	}
+}

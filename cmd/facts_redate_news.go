@@ -27,7 +27,10 @@ import (
 // to the same page. --late first undates the pages dated after the end of the
 // search window that found them (audit 2026-11-04c). --relative first undates
 // the pages dated from a search label in weeks, months or years ("il y a 1
-// mois" read as a day, audit 2026-11-17).
+// mois" read as a day, audit 2026-11-17). --url-month first undates the
+// pages dated outside the year and month their URL gives (/2022/09/), a date
+// of the page's sidebar (audit 2026-12-02); a page whose URL gives only the
+// month is dated to its first day when nothing better is found.
 var factsRedateNewsCmd = &cobra.Command{
 	Use:         "redate-news",
 	Short:       "Date the undated news fact sources from their URL or the search result",
@@ -40,6 +43,7 @@ func init() {
 	factsRedateNewsCmd.Flags().Bool("apply", false, "write the dates (default: report only)")
 	factsRedateNewsCmd.Flags().Bool("late", false, "first undate the pages dated after the end of the search window that found them (their update, not their publication), then date them again")
 	factsRedateNewsCmd.Flags().Bool("relative", false, "first undate the pages dated from a search label in weeks, months or years (\"il y a 1 mois\": no day), then date them again")
+	factsRedateNewsCmd.Flags().Bool("url-month", false, "first undate the pages dated outside the year and month their URL gives (/2022/09/), then date them again")
 	factsRedateNewsCmd.Flags().Bool("search", false, "search the page's title for the pages whose URL carries no date (one search per page)")
 }
 
@@ -50,6 +54,7 @@ func runFactsRedateNews(cmd *cobra.Command, args []string) error {
 	withSearch, _ := cmd.Flags().GetBool("search")
 	late, _ := cmd.Flags().GetBool("late")
 	relative, _ := cmd.Flags().GetBool("relative")
+	urlMonth, _ := cmd.Flags().GetBool("url-month")
 
 	storer, err := deps.OpenStorer(ctx)
 	if err != nil {
@@ -90,6 +95,19 @@ func runFactsRedateNews(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	if urlMonth {
+		mp, ms, err := storer.ClearURLMonthNewsPageDates(ctx, apply)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("news pages dated outside the month of their URL: %d (%d fact sources)", mp, ms)
+		if !apply {
+			fmt.Println("; dry run: kept (the counts below leave them out)")
+		} else {
+			fmt.Println("; undated")
+		}
+	}
+
 	pages, err := storer.ListUndatedNewsPages(ctx)
 	if err != nil {
 		return err
@@ -101,6 +119,12 @@ func runFactsRedateNews(cmd *cobra.Command, args []string) error {
 		date, how := news.DateFromURL(p.URL, now), "url"
 		if date == nil && searcher != nil && p.Title != "" {
 			date, how = searchResultDate(searcher, p), "search"
+			if date != nil && news.MonthFromURL(p.URL, now) != nil && !news.InURLMonth(*date, p.URL, now) {
+				date = nil
+			}
+		}
+		if date == nil {
+			date, how = news.MonthFromURL(p.URL, now), "url"
 		}
 		if date == nil {
 			undated++
