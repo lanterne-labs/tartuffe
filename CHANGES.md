@@ -2,6 +2,14 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-05: A full pass over the contradictions on the site: 51 removed, four judge rules widened
+
+- **State found.** The owner saw false contradictions on the site. A pass over all 129 removed 13 in the audit and 38 more: 81 remain. Causes: an election result or a dissolution between two opinions (Bertrand 2375, Le Pen 2401); two measures that only look alike (the staff in place and the new hires, « groupes » and « classes de niveau », a tax rise and a tax cut); press revelations read as a finding (Bardella 2403); a rhetorical « jamais » (Panot 2271); a general value against a measure framed otherwise (Mélenchon 2540); two perimeters of a primary (Glucksmann 2513); a fact grouping two people under one verb (Retailleau 2411); doubtful sources (an opposing party's own site, foreign paraphrases); one reversal shown several times (8 pairs); and 12 open rows.
+- **What.** Four rules of `false_positives.txt` widened (`accusation_not_finding`, `procedural_scope`, `learning_over_time`, `vague_vs_specific`), 10 goldens from the real pairs, and one extraction case (two people under « ont déclaré »). The verify suite: 139/141; the two failures (FP_2463, TP_2374) fail on main too.
+- **Dropped.** A clause on claims the person relayed made the judge drop TP_2343 5 times out of 5: removed, with its golden. Two goldens (2330, 1195) where the judge keeps the pair on a defensible reading: removed, the rows stay real.
+- **Not fixed here.** Facts from an opposing party's site (the judge never sees a source's address) and one reversal shown several times: two bd issues, design to approve.
+- **Lesson.** Check every new clause against the whole suite: a clause written for one false pair can drop a real one that looks alike.
+
 ## 2026-12-05: The watch list catches up the days no feed covered
 
 - **State found.** For every watched candidate, four days had no collection task at all, in any plugin: 22, 27, 28 and 29 November. No feed ran on 22, 23, 28, 29 and 30 November (the worker was held in the maintenance pass and at the seats' limit), and the watch list asked only for the day before the feed. A day whose feed did not run was never collected, and nothing said so.
