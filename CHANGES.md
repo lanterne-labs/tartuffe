@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-05: The watch list catches up the days no feed covered
+
+- **State found.** For every watched candidate, four days had no collection task at all, in any plugin: 22, 27, 28 and 29 November. No feed ran on 22, 23, 28, 29 and 30 November (the worker was held in the maintenance pass and at the seats' limit), and the watch list asked only for the day before the feed. A day whose feed did not run was never collected, and nothing said so.
+- **What.** The feed asks for every day since the last recorded feed, 14 days back at most (`watchDays`, `watchCatchUp`), and logs a warning when it catches up. A task equal to an open or a done one is not added again, as before. The four days were added by hand (234 tasks, priority 50).
+- **Also.** PR 27 (the stance merge, below) was merged on this day, after 18 days without a detection: read `Stance merge sweep finished` and the next `contradictions-detect` record.
+- **Lesson.** A daily job that asks for "yesterday" loses a day each time it does not run. Ask for what is owed since the last run.
+
 ## 2026-11-28: The stance merge took every seat of the maintenance pass; the vote ledger on relays that work
 
 - **State found (the pass).** The last detection record was of 17 November 23:15 UTC. From 18 to 26 November 39 passes were recorded, all cut, all in their second step, the stance merge; the six passes of the 26th worked 244 minutes there. The detection, the explanations (54 of 118 missing), the podium of the week and the quality gauges come after it and never ran.
