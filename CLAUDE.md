@@ -50,7 +50,7 @@ go build -o dm .                                # Build binary
 ./dm collect add "Marine Le Pen" --from 2024-01-01 --to 2024-07-01   # --to defaults to today
 ./dm collect list --status pending
 ./dm collect cancel 12 13
-./dm queue add "Marine Le Pen"                   # the watch list: one task per day for yesterday, per period plugin
+./dm queue add "Marine Le Pen"                   # the watch list: one task per day for yesterday, per period plugin (and for each day no feed covered, 14 back at most)
 ./dm worker run                                  # the long-lived worker (the host service `worker`)
 # WORKER_PAUSED=true on the worker service stops all its work (tasks, feed, maintenance) until removed
 # DETECT_REJUDGE_BUDGET=4500 on the worker service: how many negative pair verdicts of an older rulebook a pass

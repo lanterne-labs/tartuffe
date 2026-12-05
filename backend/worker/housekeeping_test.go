@@ -164,3 +164,52 @@ func TestPassWorked(t *testing.T) {
 	assert.True(t, passWorked(minPassWork), "worked for minPassWork")
 	assert.True(t, passWorked(2*time.Hour), "a pass of two hours cut by the limit")
 }
+
+func TestWatchDays(t *testing.T) {
+	day := func(s string) time.Time {
+		d, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	at := func(s string) *time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &v
+	}
+	now := *at("2026-12-01T19:37:00Z")
+	cases := []struct {
+		name string
+		last *time.Time
+		want []time.Time
+	}{
+		{"no feed recorded: the day before", nil, []time.Time{day("2026-11-30")}},
+		{"a feed the day before: the day before only", at("2026-11-30T03:20:00Z"), []time.Time{day("2026-11-30")}},
+		{"a feed earlier today (a second attempt): the day before only", at("2026-12-01T03:20:00Z"), []time.Time{day("2026-11-30")}},
+		// The feeds of 2026-11-28 to 30 did not run: 27, 28 and 29 November were never asked for.
+		{"no feed for four days: each day since the last feed", at("2026-11-27T04:16:42Z"),
+			[]time.Time{day("2026-11-27"), day("2026-11-28"), day("2026-11-29"), day("2026-11-30")}},
+		{"a long stop: watchCatchUp days at most", at("2026-10-01T03:00:00Z"), nil},
+	}
+	for _, c := range cases {
+		got := watchDays(now, c.last)
+		if c.want == nil {
+			if len(got) != watchCatchUp || !got[0].Equal(day("2026-11-17")) || !got[len(got)-1].Equal(day("2026-11-30")) {
+				t.Errorf("%s: got %d days from %v to %v", c.name, len(got), got[0], got[len(got)-1])
+			}
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+			continue
+		}
+		for i := range got {
+			if !got[i].Equal(c.want[i]) {
+				t.Errorf("%s: day %d is %v, want %v", c.name, i, got[i], c.want[i])
+			}
+		}
+	}
+}

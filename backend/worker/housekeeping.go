@@ -72,6 +72,9 @@ const (
 	// before): the news of yesterday goes before the backfills (priority 0
 	// to 20, `dm collect add --priority`).
 	watchPriority = 50
+	// watchCatchUp is how many days back the watch list goes for the days no
+	// feed covered.
+	watchCatchUp = 14
 )
 
 // Housekeeping is the work of the worker besides the tasks, in the order of
@@ -86,7 +89,8 @@ const (
 // The feed runs once a day, after FeedHourUTC: the ingest of the plugins that
 // read their own source (frpolitics: the votes and the transcripts of the
 // day), the backfills, bounded by BackfillCap, and one task per watched person
-// (the search queue) and period plugin for the previous day.
+// (the search queue) and period plugin for the previous day, and for each
+// day before it that no feed covered (watchDays).
 //
 // The maintenance pass brings the dataset up to date after new facts: the
 // stance refresh, the stance merge sweep, the contradiction detection over the
@@ -405,18 +409,26 @@ func (h *Housekeeping) feed(ctx context.Context) error {
 }
 
 // watchTasks adds, for every watched person and period plugin, the task of
-// the previous day. Returns how many tasks were new.
+// each day the watch list owes (watchDays). Returns how many tasks were new.
 func (h *Housekeeping) watchTasks(ctx context.Context) (int, error) {
 	targets, err := pipeline.QueueTargets(ctx, h.Storer)
 	if err != nil {
 		return 0, fmt.Errorf("watch list: %w", err)
 	}
-	until := Day(h.now())
-	since := until.AddDate(0, 0, -1)
+	last, err := h.Storer.GetLatestJobRunTime(ctx, feedJob)
+	if err != nil {
+		return 0, fmt.Errorf("watch list: %w", err)
+	}
+	days := watchDays(h.now(), last)
+	if len(days) > 1 {
+		log.Warn().Int("days", len(days)).Time("from", days[0]).Msg("Feed: the watch list catches up the days no feed covered")
+	}
 	var tasks []storage.NewCollectionTask
-	for _, t := range targets {
-		for _, name := range PeriodPlugins() {
-			tasks = append(tasks, storage.NewCollectionTask{PersonID: t.PersonID, Plugin: name, Since: since, Until: until, Priority: watchPriority, RequestedBy: "watch", UnlessDone: true})
+	for _, since := range days {
+		for _, t := range targets {
+			for _, name := range PeriodPlugins() {
+				tasks = append(tasks, storage.NewCollectionTask{PersonID: t.PersonID, Plugin: name, Since: since, Until: since.AddDate(0, 0, 1), Priority: watchPriority, RequestedBy: "watch", UnlessDone: true})
+			}
 		}
 	}
 	added, err := h.Storer.AddCollectionTasks(ctx, tasks)
@@ -424,6 +436,31 @@ func (h *Housekeeping) watchTasks(ctx context.Context) (int, error) {
 		return added, fmt.Errorf("watch list: %w", err)
 	}
 	return added, nil
+}
+
+// watchDays lists the days the watch list owes at now, oldest first: the day
+// before now, and before it every day since the last recorded feed. A feed
+// covers the day before it, so the feed of a day D leaves D itself to the
+// next one. When no feed ran for some days (the worker was held, 2026-11-22
+// and 2026-11-27 to 29: these days were never collected), the next feed asks
+// for each of them, watchCatchUp days back at most. Without a recorded feed
+// it is the day before only.
+func watchDays(now time.Time, lastFeed *time.Time) []time.Time {
+	today := Day(now)
+	first := today.AddDate(0, 0, -1)
+	if lastFeed != nil {
+		if owed := Day(*lastFeed); owed.Before(first) {
+			first = owed
+		}
+	}
+	if oldest := today.AddDate(0, 0, -watchCatchUp); first.Before(oldest) {
+		first = oldest
+	}
+	var days []time.Time
+	for d := first; d.Before(today); d = d.AddDate(0, 0, 1) {
+		days = append(days, d)
+	}
+	return days
 }
 
 // maintenanceDue reports whether a pass is due, and what it judges: what
