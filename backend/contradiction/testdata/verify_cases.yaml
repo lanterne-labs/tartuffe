@@ -1455,3 +1455,14 @@ cases:
     notes: "Neither is a pledge; the second says the decision is not taken. Prod 2482."
     date_a: "2022-09-17"
     date_b: "2022-11-12"
+
+  # ---- A plan for the case of no primary, and no condition set on a primary.
+  - name: "FP_2576_retailleau_no_primary_plan_vs_no_conditions"
+    fact_a: "Bruno Retailleau jure qu'il maintiendra sa candidature jusqu'au premier tour s'il n'y a pas de primaire électorale."
+    fact_b: "Bruno Retailleau a déclaré accepter tout et ne poser aucune condition, voulant avoir le moment venu un seul candidat de la droite et du centre, le meilleur possible."
+    claimed_reason: "Il dit tout accepter sans condition, alors qu'il jurait une semaine plus tôt de maintenir sa candidature jusqu'au premier tour en l'absence de primaire."
+    expect: drop
+    bucket: condition_later_met
+    notes: "A is what he does IF no primary is held; B, after the dinner of 30 Nov 2026, sets no condition on the form of a primary and wants one candidate « le moment venu ». The antecedent (no primary) has not occurred and B does not drop the plan. Prod 2576."
+    date_a: "2026-11-26"
+    date_b: "2026-12-02"
