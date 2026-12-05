@@ -848,6 +848,19 @@ Interrogé mardi sur RTL, Bruno Retailleau a seulement déclaré : « Je serai c
 			leak: regexp.MustCompile(`(?i)réfut|primaire`),
 			keep: regexp.MustCompile(`(?i)candidat`),
 		},
+		// Audit 2026-12-05: two people under « ont déclaré » in an editorial
+		// (fact 240251, made 2026-11-09, after the rule above) became
+		// Retailleau's own refusal; it fed contradiction 2411.
+		{
+			name:   "two people under a declaring verb",
+			person: "Bruno Retailleau",
+			title:  "Édito : la primaire sous perfusion",
+			text: `La primaire de la droite et du centre n'en finit pas de vaciller. David Lisnard et Bruno Retailleau ont déclaré qu'ils ne soutiendraient pas le vainqueur s'il affiche un passé de macroniste.
+
+Mardi à Châteauroux, Bruno Retailleau a promis : « Je ferai une grande loi de liberté locale. »`,
+			leak: regexp.MustCompile(`(?i)macronist|vainqueur`),
+			keep: regexp.MustCompile(`(?i)liberté locale`),
+		},
 		// mirror-ds6.24: a subject named by its role resolved to the wrong
 		// target (fact 40331: "le patron de Place publique" attributed to
 		// Olivier Faure).
