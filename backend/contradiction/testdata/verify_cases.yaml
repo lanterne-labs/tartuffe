@@ -1550,3 +1550,14 @@ cases:
     notes: "« Pas en faveur d'une primaire à gauche » (May 2026) is the primary of the whole left; the August one is the PS primary to settle his rivalry with Hollande. Prod 2513."
     date_a: "2026-08-26"
     date_b: "2026-05-26"
+
+
+  - name: "FP_2494_bardella_book_form_vs_content"
+    fact_a: "Jordan Bardella a assuré que Gouverner n'a pas été écrit comme un catalogue de mesures, mais comme un recueil de confidences."
+    fact_b: "Jordan Bardella affirme avoir écrit son livre « Gouverner » pour que les Français aient accès à toutes les grandes mesures de son camp et connaissent précisément ses valeurs."
+    claimed_reason: "Il affirme que Gouverner n'est pas un catalogue de mesures, puis qu'il l'a écrit pour présenter toutes les grandes mesures de son camp."
+    expect: drop
+    bucket: complementary_facts
+    notes: "The form of the book (not a catalogue, confidences) and its content (the measures, the values) are two facets of one book; not a position on a public question. Prod 2494."
+    date_a: "2026-11-04"
+    date_b: "2026-11-14"
