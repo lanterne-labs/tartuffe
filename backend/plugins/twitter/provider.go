@@ -534,8 +534,9 @@ func (p *Provider) CollectFactsWithDateWindows(ctx context.Context, handle Handl
 			return aggregate, fmt.Errorf("window %d/%d (%s to %s): %w",
 				i+1, len(windows), w.from.Format("2006-01-02"), w.to.Format("2006-01-02"), err)
 		}
-		if errors.Is(err, search.ErrQuota) {
-			// The API's credits ran out: no later window is served either.
+		if search.Waits(err) {
+			// The API's credits ran out, or the API is down after its
+			// retries: no later window is served either.
 			// The tweets already stored are still extracted below, then the
 			// error goes up with its marker, so the task waits for the
 			// credits instead of failing its windows one by one.

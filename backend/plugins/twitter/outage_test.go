@@ -90,10 +90,38 @@ func TestFetchTweetsMarksExhaustedCredits(t *testing.T) {
 	_, err := f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
 	require.ErrorIs(t, err, search.ErrQuota)
 
-	status = http.StatusInternalServerError
+	status = http.StatusServiceUnavailable
+	_, err = f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
+	require.ErrorIs(t, err, search.ErrUnavailable, "a 503 after the retries is an outage: the task waits")
+	assert.NotErrorIs(t, err, search.ErrQuota)
+
+	status = http.StatusBadRequest
 	_, err = f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, search.ErrQuota)
+	assert.False(t, search.Waits(err), "a 400 is a plain failure")
+}
+
+// TestFetchTweetsRetriesAServerError: twitterapi.io answers 503 « retry in a
+// few seconds » (2026-12-06: three such answers failed tasks for good); the
+// page is asked again and the tweets come.
+func TestFetchTweetsRetriesAServerError(t *testing.T) {
+	calls := 0
+	f := &TwitterAPIIOFetcher{apiKey: "k", retryDelays: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
+		client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			calls++
+			rec := httptest.NewRecorder()
+			if calls <= 2 {
+				rec.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = rec.WriteString(`{"detail":"This search couldn't be completed right now. Please retry in a few seconds. You were not charged."}`)
+				return rec.Result(), nil
+			}
+			_, _ = rec.WriteString(`{"tweets":[{"id":"1","text":"bonjour","createdAt":"Mon Dec 01 10:00:00 +0000 2026"}],"has_next_page":false}`)
+			return rec.Result(), nil
+		})}}
+	tweets, err := f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
+	require.NoError(t, err)
+	assert.Len(t, tweets, 1)
+	assert.Equal(t, 3, calls, "two 503, then the page")
 }
 
 // quotaFetcher refuses every fetch for the credits and counts them.
