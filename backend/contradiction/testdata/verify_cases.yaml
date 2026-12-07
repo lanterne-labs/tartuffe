@@ -1455,3 +1455,98 @@ cases:
     notes: "Neither is a pledge; the second says the decision is not taken. Prod 2482."
     date_a: "2022-09-17"
     date_b: "2022-11-12"
+
+  # ---- Full pass of 2026-12-05 (the owner: more false contradictions on the site).
+
+  - name: "FP_2375_bertrand_event_between_coalition"
+    fact_a: "Xavier Bertrand a appelé le 9 juillet 2024 sur France 2 à la formation d'un gouvernement d'urgences nationales, gouvernement de rassemblement avec les Républicains, les indépendants et le camp de Macron."
+    fact_b: "Xavier Bertrand a déclaré : « Une coalition, non, une cohabitation, oui ! »"
+    claimed_reason: "Un gouvernement de rassemblement avec le camp de Macron est la coalition qu'il refusait trois semaines plus tôt."
+    expect: drop
+    bucket: learning_over_time
+    notes: "The call for a government of national unity follows the legislative results of 7 July 2024; « une coalition, non » was said on 16 June, before them. Prod 2375."
+    date_a: "2024-07-09"
+    date_b: "2024-06-16"
+
+  - name: "FP_2401_le_pen_event_between_union"
+    fact_a: "Marine Le Pen a déclaré n'avoir jamais cru en l'union des droites."
+    fact_b: "Marine Le Pen a salué le courage d'Éric Ciotti, qui a fait le premier coup de pioche pour faire sauter les digues, et a dit croire à une alliance avec Les Républicains."
+    claimed_reason: "Une alliance avec Les Républicains est l'union des droites à laquelle elle disait, trois semaines plus tôt, n'avoir jamais cru."
+    expect: drop
+    bucket: learning_over_time
+    notes: "« Je n'ai jamais cru en l'union des droites » (22 May 2024); after the dissolution of 9 June she welcomes an alliance with LR. Pair 2533 (2020 « j'ai décidé de faire l'union des droites » vs the 2024 denial) stays. Prod 2401."
+    date_a: "2024-05-22"
+    date_b: "2024-06-16"
+
+
+
+  - name: "FP_2484_bardella_staff_in_place_new_hires"
+    fact_a: "Jordan Bardella a défendu le maintien du régime spécial de retraite de la RATP, en jugeant qu'il y a de moins en moins de candidats au recrutement et en demandant pourquoi retirer les seuls avantages de ces professions."
+    fact_b: "Jordan Bardella s'est dit favorable, pendant la bataille des retraites, à la suppression des régimes spéciaux de retraite pour les nouveaux embauchés."
+    claimed_reason: "Il défendait le maintien du régime spécial RATP, puis se dit favorable à la suppression des régimes spéciaux pour les nouveaux embauchés."
+    expect: drop
+    bucket: procedural_scope
+    notes: "Keeping the RATP scheme for the staff in place and closing the special schemes to new hires are one position. Prod 2484."
+    date_a: "2023-02-05"
+    date_b: "2023-09-17"
+
+  - name: "FP_1944_attal_groups_not_classes"
+    fact_a: "Gabriel Attal a déclaré ne pas être pour le retour des classes de niveau et être au contraire favorable à la mixité des niveaux."
+    fact_b: "Gabriel Attal a annoncé que les élèves de 6e et 5e seront répartis par groupes de niveau en français et en mathématiques dès septembre 2024."
+    claimed_reason: "Répartir les élèves par groupes de niveau en français et en mathématiques rompt avec la mixité des niveaux qu'il défendait deux mois plus tôt."
+    expect: drop
+    bucket: procedural_scope
+    notes: "He said he is not for « classes de niveau »; « groupes de niveau » in French and maths is the form he set apart. Prod 1944."
+    date_a: "2023-10-11"
+    date_b: "2023-12-05"
+
+  - name: "FP_2488_tondelier_rise_vs_cut"
+    fact_a: "Marine Tondelier a jugé inacceptable la taxation du gazole non routier pour les agriculteurs, faute d'alternative électrique pour les tracteurs."
+    fact_b: "Marine Tondelier a estimé que les agriculteurs bénéficient déjà d'une fiscalité allégée et que le moment n'est pas opportun, au milieu d'une crise sociale, pour alléger davantage les taxes comme celles du GNR."
+    claimed_reason: "Elle juge inopportun d'alléger la taxe sur le GNR le 24 janvier, puis juge inacceptable la taxation du GNR pour les agriculteurs une semaine plus tard."
+    expect: drop
+    bucket: procedural_scope
+    notes: "Not the moment to cut the GNR tax further (24 Jan 2024) and the rise of the farmers' GNR tax is not acceptable (31 Jan): one line. Prod 2488."
+    date_a: "2024-01-31"
+    date_b: "2024-01-24"
+
+  - name: "FP_2403_bardella_press_revelation_not_finding"
+    fact_a: "Dans des messages de 2013, Jordan Bardella a affirmé que « le commerce de la nourriture halal (les marques) appartient aux Juifs »."
+    fact_b: "Jordan Bardella a assuré que le RN a toujours été irréprochable sur le sujet de l'antisémitisme et qu'il l'a toujours été lui-même."
+    claimed_reason: "Des messages où il attribue le commerce halal aux Juifs, que Mediapart range parmi des propos antisémites, ne s'accordent pas avec le passé sans reproche sur l'antisémitisme qu'il revendique dix ans plus tard."
+    expect: drop
+    bucket: accusation_not_finding
+    notes: "Messages Mediapart attributes to him (2013), which he disputes, are an accusation, not a finding. Prod 2403."
+    date_a: "2013-01-01"
+    date_b: "2023-11-09"
+
+  - name: "FP_2271_panot_rhetorical_never"
+    fact_a: "Mathilde Panot a déclaré que les adversaires de LFI sont la Macronie et l'extrême droite, et a qualifié Raphaël Glucksmann de troisième candidat de la Macronie."
+    fact_b: "Mathilde Panot a affirmé que LFI ne parle jamais de Glucksmann et qu'il devrait arrêter de parler de LFI."
+    claimed_reason: "Qualifier Glucksmann de « troisième candidat de la Macronie », c'était parler de lui, ce qu'elle dit quinze jours plus tard que son mouvement ne fait jamais."
+    expect: drop
+    bucket: vague_vs_specific
+    notes: "« On ne parle jamais de Glucksmann » is a retort, not a claim one remark refutes. Prod 2271."
+    date_a: "2026-10-14"
+    date_b: "2026-10-29"
+
+  - name: "FP_2540_melenchon_value_vs_measure"
+    fact_a: "Jean-Luc Mélenchon affirme qu'il faut démilitariser l'espace."
+    fact_b: "Jean-Luc Mélenchon affirme qu'il faut transposer la dissuasion française dans l'espace, où elle cesserait d'être nucléaire."
+    claimed_reason: "Vouloir une dissuasion dans l'espace contredit l'affirmation qu'il faut démilitariser l'espace."
+    expect: drop
+    bucket: vague_vs_specific
+    notes: "Demilitarise space (value) and a non-nuclear deterrence in space (measure he frames otherwise): no named exclusion. Prod 2540."
+    date_a: "2021-11-04"
+    date_b: "2022-01-21"
+
+
+  - name: "FP_2513_glucksmann_primary_perimeter_may"
+    fact_a: "Raphaël Glucksmann souhaite une primaire électorale pour mettre fin à sa rivalité avec François Hollande."
+    fact_b: "Raphaël Glucksmann a rappelé qu'il n'était « pas en faveur d'une primaire » électorale à gauche."
+    claimed_reason: "Après avoir dit ne pas être favorable à une primaire, il en a souhaité une pour régler sa rivalité avec Hollande."
+    expect: drop
+    bucket: different_subjects
+    notes: "« Pas en faveur d'une primaire à gauche » (May 2026) is the primary of the whole left; the August one is the PS primary to settle his rivalry with Hollande. Prod 2513."
+    date_a: "2026-08-26"
+    date_b: "2026-05-26"
