@@ -164,7 +164,7 @@ func collectHandles(ctx context.Context, handles []Handle, targetIDs []int64, co
 		if err != nil {
 			log.Error().Err(err).Str("handle", h.Handle).Msg("twitter: collection failed for handle")
 			stats.Details = append(stats.Details, "@"+h.Handle+": "+err.Error())
-			if errors.Is(err, llm.ErrUnavailable) || errors.Is(err, search.ErrQuota) {
+			if errors.Is(err, llm.ErrUnavailable) || search.Waits(err) {
 				// The LLM is down or the API's credits ran out: no later
 				// handle is served either.
 				stats.Done = done()

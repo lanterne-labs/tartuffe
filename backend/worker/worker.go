@@ -403,6 +403,16 @@ func runOne(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Opt
 			return errRecovered
 		}
 		return errWaited
+	case errors.Is(err, search.ErrUnavailable):
+		// The search provider is down after the client's retries: the task
+		// did not fail, it waits a short time.
+		notBefore := time.Now().Add(searchUnavailableWait)
+		logger.Warn().Err(err).Time("retry_at", notBefore).Dur("elapsed", elapsed).
+			Msg("Worker: search provider unavailable; the task waits for it")
+		if idle != nil {
+			idle.FactsAdded(out.Facts)
+		}
+		return release(wctx, tasks, task, err.Error(), notBefore, out, false)
 	case errors.Is(err, search.ErrQuota):
 		// Every search provider refused for its quota: the task did not
 		// fail, it waits, and the worker goes on with the tasks of the other
@@ -452,6 +462,10 @@ func runOne(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Opt
 // for its quota: the quotas reset by the hour (rate) or the month (credits),
 // and a task that tries again costs one search per provider.
 const searchQuotaWait = 6 * time.Hour
+
+// searchUnavailableWait is how long a task waits when a search provider
+// answered server errors after the client's retries: an outage of minutes.
+const searchUnavailableWait = 15 * time.Minute
 
 func release(ctx context.Context, tasks Tasks, task storage.CollectionTask, msg string, notBefore time.Time, out Outcome, countAttempt bool) error {
 	metrics.CollectionTaskAttemptsTotal.WithLabelValues(task.Plugin, "released").Inc()
