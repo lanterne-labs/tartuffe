@@ -185,6 +185,20 @@ func (b *callBudget) spent() bool {
 	return b != nil && b.used.Load() >= b.max
 }
 
+// take counts one call when the cap leaves room for it, and reports whether
+// it did: check and count are one step, so the persons that run at once never
+// pass the cap together.
+func (b *callBudget) take() bool {
+	if b == nil {
+		return true
+	}
+	if b.used.Add(1) > b.max {
+		b.used.Add(-1)
+		return false
+	}
+	return true
+}
+
 // Add folds one person's counters into the sweep totals.
 func (s *StanceMergeSweepStats) Add(ps PersonMergeStats) {
 	s.PersonsProcessed++

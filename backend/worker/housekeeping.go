@@ -48,7 +48,10 @@ const (
 	// to 11-27). A sweep cut at the cap goes on at the next pass.
 	mergeBudget = 2000
 	// foldBudget caps the grouping gate calls of the fold sweep of a pass
-	// (two calls per pair at most, both orders).
+	// (two calls per pair at most, both orders), counted at each call. While
+	// it was read only before a new person, the persons that ran at once went
+	// on without a limit: 7 493 calls on 2026-12-08, every seat at its limit,
+	// no detection. A person cut at the cap goes on at the next pass.
 	foldBudget = 2000
 	// detectBudget caps how many pairs a pass judges (one LLM call each, about
 	// 4 s): a pass that judges every person (the first one, a rulebook change)

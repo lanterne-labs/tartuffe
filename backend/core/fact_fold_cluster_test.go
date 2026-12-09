@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"digital-mirror/backend/llm"
 )
@@ -160,8 +162,8 @@ func TestFoldClustersReuseStoredVerdicts(t *testing.T) {
 		checks: map[[2]int64]OccurrenceVerdict{{2, 3}: OccurrenceDifferent},
 	}
 	judge := &sameAlwaysJudge{}
-	var asked atomic.Int64
-	opts := FoldOptions{Floor: 0.70, MaxCluster: 12, Asked: &asked}
+	budget := newCallBudget(100)
+	opts := FoldOptions{Floor: 0.70, MaxCluster: 12, budget: budget}
 	clusters, err := FoldClustersForPerson(context.Background(), store, judge, PersonRecord{ID: 1, Name: "p"}, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -171,8 +173,8 @@ func TestFoldClustersReuseStoredVerdicts(t *testing.T) {
 			t.Fatalf("the gate was asked about B-C, a stored verdict: %v", judge.asked)
 		}
 	}
-	if len(judge.asked) != 2 || asked.Load() != 2 {
-		t.Fatalf("asked %v (counted %d), want A-B and A-C", judge.asked, asked.Load())
+	if len(judge.asked) != 2 || budget.used.Load() != 2 {
+		t.Fatalf("asked %v (counted %d), want A-B and A-C", judge.asked, budget.used.Load())
 	}
 	if store.checks[[2]int64{1, 2}] != OccurrenceSame || store.checks[[2]int64{1, 3}] != OccurrenceSame {
 		t.Errorf("checks %v, want the two answers stored", store.checks)
@@ -278,5 +280,132 @@ func TestRunFoldSweepBudget(t *testing.T) {
 	}
 	if stats.Persons != 1 || stats.Asked != 1 || judge.asked != 1 || len(store.folded) != 1 || store.folded[0] != 1 {
 		t.Errorf("stats=%+v asked=%d folded=%v; want person 1 folded within the budget, person 2 left", stats, judge.asked, store.folded)
+	}
+}
+
+// lockedSweepStorer is a fold sweep storer the persons can share at once: one
+// set of facts per person id, the gate verdicts and the memoized folds under
+// a lock.
+type lockedSweepStorer struct {
+	*foldClusterStorer
+	mu      sync.Mutex
+	persons []PersonRecord
+	folded  []int64
+}
+
+func (s *lockedSweepStorer) ListPersonsNeedingFold(ctx context.Context, ruleHash string) ([]PersonRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []PersonRecord
+	for _, p := range s.persons {
+		if !slices.Contains(s.folded, p.ID) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+func (s *lockedSweepStorer) RecordFold(ctx context.Context, personID int64, ruleHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.folded = append(s.folded, personID)
+	return nil
+}
+func (s *lockedSweepStorer) GetFoldFactsForPerson(ctx context.Context, personID int64) ([]FactForFold, error) {
+	// Facts of person n have the ids n*10+1, n*10+2, ...: the verdicts of two
+	// persons never share a pair.
+	var out []FactForFold
+	for _, f := range s.foldClusterStorer.facts {
+		f.ID += personID * 10
+		out = append(out, f)
+	}
+	return out, nil
+}
+func (s *lockedSweepStorer) LoadOccurrenceChecks(ctx context.Context, pairs [][2]int64, ruleHash string) (map[[2]int64]OccurrenceVerdict, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.foldClusterStorer.LoadOccurrenceChecks(ctx, pairs, ruleHash)
+}
+func (s *lockedSweepStorer) RecordOccurrenceCheck(ctx context.Context, a, b int64, ruleHash string, v OccurrenceVerdict) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.foldClusterStorer.RecordOccurrenceCheck(ctx, a, b, ruleHash, v)
+}
+
+// slowDifferentJudge reads every pair as two occurrences, slowly enough that
+// the persons of a sweep run at once, and counts the calls.
+type slowDifferentJudge struct{ asked atomic.Int64 }
+
+func (j *slowDifferentJudge) IsSameOccurrence(ctx context.Context, a, b ClaimEvidence) (OccurrenceVerdict, error) {
+	j.asked.Add(1)
+	time.Sleep(5 * time.Millisecond)
+	return OccurrenceDifferent, nil
+}
+
+// fourSameFacts are four facts whose six pairs are all fold candidates.
+func fourSameFacts() []FactForFold {
+	return []FactForFold{
+		{ID: 1, Text: "A", Embedding: []float32{1, 0, 0}},
+		{ID: 2, Text: "B", Embedding: []float32{1, 0, 0}},
+		{ID: 3, Text: "C", Embedding: []float32{1, 0, 0}},
+		{ID: 4, Text: "D", Embedding: []float32{1, 0, 0}},
+	}
+}
+
+// The budget of the sweep counts each gate call where it is made: the persons
+// that run at once stop at the cap together. Before, the cap was read only
+// before a new person, and the persons already running went on without a
+// limit (2026-12-08: 7 493 gate calls for a cap of 2 000).
+func TestRunFoldSweepCapsTheCallsOfThePersonsThatRun(t *testing.T) {
+	restore, err := llm.SetRouting(llm.ClaudeRouting(llm.EndpointClaudeTeam, &llm.ClaudeTeamEndpoint{ProcsPerSeat: 4}, "claude-sonnet-5-5"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
+	if llm.Concurrency() < 2 {
+		t.Fatalf("concurrency %d, want persons at once", llm.Concurrency())
+	}
+	store := &lockedSweepStorer{
+		foldClusterStorer: &foldClusterStorer{facts: fourSameFacts()},
+		persons:           []PersonRecord{{ID: 1, Name: "p1"}, {ID: 2, Name: "p2"}, {ID: 3, Name: "p3"}, {ID: 4, Name: "p4"}},
+	}
+	judge := &slowDifferentJudge{}
+	stats, err := RunFoldSweep(context.Background(), store, judge, FoldOptions{Floor: 0.70, MaxCluster: 12}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if judge.asked.Load() != 5 || stats.Asked != 5 {
+		t.Errorf("the gate was asked %d times (stats %d), want the cap of 5", judge.asked.Load(), stats.Asked)
+	}
+	// Each person needs 6 calls: none finished, none is memoized.
+	if len(store.folded) != 0 || stats.Persons != 0 || stats.Cut == 0 {
+		t.Errorf("folded %v, stats %+v; want no person done and the persons cut counted", store.folded, stats)
+	}
+}
+
+// A person cut at the budget is not memoized and keeps the verdicts it got:
+// the next sweep asks only the pairs left, then memoizes the person.
+func TestRunFoldSweepCutPersonGoesOnAtTheNextSweep(t *testing.T) {
+	store := &lockedSweepStorer{
+		foldClusterStorer: &foldClusterStorer{facts: fourSameFacts()},
+		persons:           []PersonRecord{{ID: 1, Name: "p1"}},
+	}
+	judge := &slowDifferentJudge{}
+	stats, err := RunFoldSweep(context.Background(), store, judge, FoldOptions{Floor: 0.70, MaxCluster: 12}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if judge.asked.Load() != 4 || stats.Cut != 1 || len(store.folded) != 0 || len(store.checks) != 4 {
+		t.Fatalf("first sweep: asked %d, stats %+v, folded %v, %d verdicts stored; want 4 asked and stored, the person cut and not memoized",
+			judge.asked.Load(), stats, store.folded, len(store.checks))
+	}
+
+	judge = &slowDifferentJudge{}
+	stats, err = RunFoldSweep(context.Background(), store, judge, FoldOptions{Floor: 0.70, MaxCluster: 12}, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if judge.asked.Load() != 2 || stats.Cut != 0 || stats.Persons != 1 || !slices.Equal(store.folded, []int64{1}) {
+		t.Errorf("second sweep: asked %d, stats %+v, folded %v; want the 2 pairs left asked and the person memoized",
+			judge.asked.Load(), stats, store.folded)
 	}
 }

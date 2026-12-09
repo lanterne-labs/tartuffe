@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
-	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
 )
@@ -66,20 +66,28 @@ type FoldSweepStorer interface {
 	RecordFold(ctx context.Context, personID int64, ruleHash string) error
 }
 
-// FoldSweepStats counts what a fold sweep did.
+// FoldSweepStats counts what a fold sweep did. Cut is the persons whose fold
+// stopped at the budget (FoldCapError): not grouped, not memoized, they stay
+// pending with the persons not started.
 type FoldSweepStats struct {
-	Persons, Clusters, Folded int
-	Asked                     int64
-	Pending                   int
+	Persons, Clusters, Folded, Cut int
+	Asked                          int64
+	Pending                        int
 }
 
 // RunFoldSweep groups the split occurrences of the persons whose active
 // facts changed since their last fold: two groups of one claim that the
 // insertion never compared (Glucksmann's primary win stood in 6 groups, and
 // each made its own contradiction rows). The persons run as many at once as
-// the endpoint serves; no new person starts after maxCalls gate calls (0: no
-// cap), and the persons left stay pending. A person whose fold made no gate
-// error is memoized. An unavailable LLM stops the sweep.
+// the endpoint serves, under one budget of maxCalls gate calls (0: no cap),
+// counted at the call: a person stops before the call the budget has no room
+// for. Until 2026-12-08 the budget was read only before a new person, and the
+// persons that ran went on without a limit: 7 493 calls for a cap of 2 000,
+// every seat at its limit, no detection. A person cut at the budget groups
+// nothing and is not memoized; the verdicts it got are stored
+// (occurrence_checks), so its next fold asks only the pairs left. A person
+// whose fold made no gate error is memoized. An unavailable LLM stops the
+// sweep.
 func RunFoldSweep(ctx context.Context, storer FoldSweepStorer, judge SameOccurrenceJudge, opts FoldOptions, maxCalls int64) (FoldSweepStats, error) {
 	var stats FoldSweepStats
 	ruleHash := OccurrenceRuleHash()
@@ -88,17 +96,28 @@ func RunFoldSweep(ctx context.Context, storer FoldSweepStorer, judge SameOccurre
 		return stats, fmt.Errorf("listing the persons to fold: %w", err)
 	}
 	stats.Pending = len(persons)
-	var asked atomic.Int64
-	opts.Asked = &asked
+	budget := newCallBudget(maxCalls)
+	if budget == nil {
+		// No cap: the budget still counts the calls.
+		budget = &callBudget{max: math.MaxInt64}
+	}
+	opts.budget = budget
 	var mu sync.Mutex
 	err = llm.ForEach(ctx, persons, func(ctx context.Context, p PersonRecord) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("fold sweep stopped: %w", err)
 		}
-		if maxCalls > 0 && asked.Load() >= maxCalls {
+		if budget.spent() {
 			return nil
 		}
 		clusters, err := FoldClustersForPerson(ctx, storer, judge, p, opts)
+		var capErr *FoldCapError
+		if errors.As(err, &capErr) {
+			mu.Lock()
+			stats.Cut++
+			mu.Unlock()
+			return nil
+		}
 		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
 			return fmt.Errorf("fold sweep stopped at %s: %w", p.Name, errors.Join(err, ctx.Err()))
 		}
@@ -126,8 +145,9 @@ func RunFoldSweep(ctx context.Context, storer FoldSweepStorer, judge SameOccurre
 		mu.Unlock()
 		return nil
 	})
-	stats.Asked = asked.Load()
-	log.Info().Int("pending", stats.Pending).Int("persons", stats.Persons).Int("clusters", stats.Clusters).
-		Int("folded", stats.Folded).Int64("gate_calls", stats.Asked).Msg("Fold sweep finished")
+	stats.Asked = budget.used.Load()
+	log.Info().Int("pending", stats.Pending).Int("persons", stats.Persons).Int("persons_cut", stats.Cut).
+		Int("clusters", stats.Clusters).Int("folded", stats.Folded).Int64("gate_calls", stats.Asked).
+		Bool("cut_at_cap", maxCalls > 0 && budget.spent()).Msg("Fold sweep finished")
 	return stats, err
 }

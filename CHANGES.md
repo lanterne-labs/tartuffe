@@ -2,6 +2,15 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-09: The fold of the maintenance pass had no real cap either
+
+- **State found.** No detection ran since 17 November. The first pass with seats after PR 27 (8 December, 21:11 UTC) kept the stance merge at its cap (2,000 calls, 13 minutes). The fold then made 7,493 grouping gate calls in 58 minutes for a cap of 2,000, took every seat to its limit, and the pass stopped before the detection.
+- **Cause.** `RunFoldSweep` read its cap only before a new person. The persons run as many at once as the seats serve (16 lanes): the 16 persons it folded all started before a call was counted, and each went on without a limit. The defect PR 27 removed from the stance merge.
+- **What.** The cap of the fold is the stance merge's `callBudget`. Each gate call takes one from it where it is made (`take`: check and count in one step, so the persons that run at once never pass the cap together), and a person stops before the call the cap has no room for (`FoldCapError`). A person cut there groups nothing and is not memoized: the verdicts it got are in `occurrence_checks`, and its next fold asks only the pairs left. `Fold sweep finished` logs `persons_cut` and `cut_at_cap`.
+- **Checked.** The stance refresh caps the stances (2,000, listed before the work); a stance is one call, or a few for a stance too large for one prompt. The stance merge caps its calls since PR 27. Between the fold and the detection no step calls the LLM.
+- **Not changed.** The order of the pass and the caps. A full pass at every cap costs more than one seat serves in its 5 h window, and the tasks take the seats first after each reset: see the bd issue.
+- **Lesson.** The same as PR 27: a cap read before the work starts is no cap when the work runs in parallel. Count at the call.
+
 ## 2026-12-05: A full pass over the contradictions on the site: 51 removed, four judge rules widened
 
 - **State found.** The owner saw false contradictions on the site. A pass over all 129 removed 13 in the audit and 38 more: 81 remain. Causes: an election result or a dissolution between two opinions (Bertrand 2375, Le Pen 2401); two measures that only look alike (the staff in place and the new hires, « groupes » and « classes de niveau », a tax rise and a tax cut); press revelations read as a finding (Bardella 2403); a rhetorical « jamais » (Panot 2271); a general value against a measure framed otherwise (Mélenchon 2540); two perimeters of a primary (Glucksmann 2513); a fact grouping two people under one verb (Retailleau 2411); doubtful sources (an opposing party's own site, foreign paraphrases); one reversal shown several times (8 pairs); and 12 open rows.
