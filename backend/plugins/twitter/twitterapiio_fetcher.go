@@ -3,6 +3,7 @@ package twitter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,11 +28,20 @@ const (
 	defaultQPSDelayMillis = 5000 // 5 seconds for free tier (1 req per 5s)
 )
 
+// searchRetryDelays are the waits before each new try of a search page the
+// API answered with a server error or a 429: its 503 says « retry in a few
+// seconds » and does not charge the search.
+var searchRetryDelays = []time.Duration{3 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second}
+
 // TwitterAPIIOFetcher fetches tweets from twitterapi.io.
 type TwitterAPIIOFetcher struct {
 	apiKey   string
 	client   *http.Client
 	qpsDelay time.Duration
+	// baseURL is the search endpoint (twitterAPIIOBaseURL; a test server in tests).
+	baseURL string
+	// retryDelays are the waits between the tries of a page (searchRetryDelays).
+	retryDelays []time.Duration
 }
 
 // NewTwitterAPIIOFetcherFromEnv creates a fetcher using TWITTER_API_IO_KEY env var.
@@ -54,9 +64,11 @@ func NewTwitterAPIIOFetcherFromEnv() (*TwitterAPIIOFetcher, error) {
 	}
 
 	return &TwitterAPIIOFetcher{
-		apiKey:   apiKey,
-		client:   &http.Client{Timeout: httpTimeout},
-		qpsDelay: qpsDelay,
+		apiKey:      apiKey,
+		client:      &http.Client{Timeout: httpTimeout},
+		qpsDelay:    qpsDelay,
+		baseURL:     twitterAPIIOBaseURL,
+		retryDelays: searchRetryDelays,
 	}, nil
 }
 
@@ -156,8 +168,26 @@ func (f *TwitterAPIIOFetcher) FetchTweets(ctx context.Context, query string, opt
 	return allTweets, nil
 }
 
-// fetchPage fetches a single page of results from the API.
+// fetchPage fetches a single page of results from the API. A server error or
+// a 429 is tried again after each of the retry delays; when the last try
+// still fails so, the error is search.ErrUnavailable and the task waits.
 func (f *TwitterAPIIOFetcher) fetchPage(ctx context.Context, query, cursor string) (*twitterAPIIOResponse, error) {
+	for try := 0; ; try++ {
+		resp, err := f.fetchPageOnce(ctx, query, cursor)
+		if !errors.Is(err, search.ErrUnavailable) || try >= len(f.retryDelays) {
+			return resp, err
+		}
+		log.Warn().Err(err).Int("try", try+1).Dur("wait", f.retryDelays[try]).Msg("twitter: search page not served; trying again")
+		select {
+		case <-time.After(f.retryDelays[try]):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// fetchPageOnce makes one request for a page of results.
+func (f *TwitterAPIIOFetcher) fetchPageOnce(ctx context.Context, query, cursor string) (*twitterAPIIOResponse, error) {
 	params := url.Values{}
 	params.Set("query", query)
 	params.Set("queryType", "Latest")
@@ -165,7 +195,11 @@ func (f *TwitterAPIIOFetcher) fetchPage(ctx context.Context, query, cursor strin
 		params.Set("cursor", cursor)
 	}
 
-	reqURL := twitterAPIIOBaseURL + "?" + params.Encode()
+	base := f.baseURL
+	if base == "" {
+		base = twitterAPIIOBaseURL
+	}
+	reqURL := base + "?" + params.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
@@ -185,6 +219,11 @@ func (f *TwitterAPIIOFetcher) fetchPage(ctx context.Context, query, cursor strin
 			// read, and no later request is served either. The marker makes
 			// the task wait for the credits instead of failing its windows.
 			return nil, fmt.Errorf("%w: twitterapi.io returned status %d: %s", search.ErrQuota, resp.StatusCode, string(body))
+		}
+		if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+			// The service is down or busy for a while (2026-12-06: 503
+			// « retry in a few seconds »), not the search's fault.
+			return nil, fmt.Errorf("%w: twitterapi.io returned status %d: %s", search.ErrUnavailable, resp.StatusCode, string(body))
 		}
 		return nil, fmt.Errorf("API returned status %d: %s", resp.StatusCode, string(body))
 	}

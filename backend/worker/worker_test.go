@@ -124,6 +124,51 @@ func TestWorkerRunsTasksAndRecordsOutcomes(t *testing.T) {
 	assert.True(t, sq.NotBefore.After(time.Now().Add(time.Hour)), "the task waits for the quota")
 }
 
+// TestWorkerWaitsForAnUnavailableSearch: a search provider down after the
+// client's retries (twitterapi.io 503, 2026-12-06) is a short wait of the
+// task, not an attempt: three of them had failed tasks for good.
+func TestWorkerWaitsForAnUnavailableSearch(t *testing.T) {
+	storer := testStorer(t)
+	ctx := context.Background()
+	_, err := storer.Pool().Exec(ctx, "TRUNCATE collection_tasks")
+	require.NoError(t, err)
+	person, err := storer.FindOrInsertPersonWithType(ctx, "worker person", "human")
+	require.NoError(t, err)
+	day := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+	_, err = storer.AddCollectionTasks(ctx, []storage.NewCollectionTask{{PersonID: person, Plugin: "down", Since: day, Until: day.AddDate(0, 0, 1)}})
+	require.NoError(t, err)
+
+	runner := &fakeRunner{want: 1, done: make(chan struct{}), script: map[string]func(storage.CollectionTask) (Outcome, error){
+		"down": func(storage.CollectionTask) (Outcome, error) {
+			return Outcome{}, fmt.Errorf("window 1/1: %w", search.ErrUnavailable)
+		},
+	}}
+	opts := Options{Poll: 20 * time.Millisecond, Lease: time.Minute, MaxAttempts: 1, Backoff: time.Hour, MaxLLMWait: time.Second}
+	runCtx, stop := context.WithCancel(ctx)
+	errc := make(chan error, 1)
+	go func() { errc <- Run(runCtx, storer, runner, nil, opts) }()
+	select {
+	case <-runner.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not run the task in time")
+	}
+	require.Eventually(t, func() bool {
+		var released bool
+		err := storer.Pool().QueryRow(ctx, "SELECT status = 'pending' FROM collection_tasks WHERE plugin = 'down'").Scan(&released)
+		return err == nil && released
+	}, 5*time.Second, 10*time.Millisecond, "the task is released")
+	stop()
+	require.ErrorIs(t, <-errc, context.Canceled)
+
+	tasks, err := storer.ListCollectionTasks(ctx, "", 10)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, storage.TaskPending, tasks[0].Status, "with MaxAttempts 1, a counted attempt would fail it")
+	assert.Equal(t, 0, tasks[0].Attempts)
+	assert.True(t, tasks[0].NotBefore.After(time.Now().Add(10*time.Minute)) && tasks[0].NotBefore.Before(time.Now().Add(time.Hour)),
+		"a short wait, not the 6 h of a quota")
+}
+
 // TestWorkerCancelStopsTheAttempt: a task cancelled while it runs is stopped
 // at the next heartbeat, and its row stays cancelled.
 func TestWorkerCancelStopsTheAttempt(t *testing.T) {
