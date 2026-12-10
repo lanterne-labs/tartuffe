@@ -33,6 +33,18 @@ func TestPageDate(t *testing.T) {
 			want: "2026-11-24",
 		},
 		{
+			// francetvpro.fr: no date of its own, a year in the guest's biography (audit 2026-12-10).
+			name: "a year in the text is not the page's date",
+			html: `<html><body><article><h1>Face aux Outre-mer</h1><p>Ancien ministre, il a dirigé le gouvernement de mai 2005 à mai 2007. Il a officialisé sa candidature le 20&nbsp;novembre 2026.</p>` + article +
+				`</article><footer>© 2005 Une chaîne</footer></body></html>`,
+			want: "",
+		},
+		{
+			name: "a page of a first of January that says so in its metadata",
+			html: `<html><head><meta property="article:published_time" content="2021-01-01T00:00:00+01:00"></head><body><article><h1>Les vœux</h1>` + article + `</article></body></html>`,
+			want: "2021-01-01",
+		},
+		{
 			name: "metadata wins",
 			html: `<html><head><meta property="article:published_time" content="2025-03-04T10:00:00+01:00"></head><body><article>` + article +
 				`<a href="/x"><time datetime="2019-01-01">x</time></a></article></body></html>`,
