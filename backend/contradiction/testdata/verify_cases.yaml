@@ -1561,3 +1561,36 @@ cases:
     notes: "The form of the book (not a catalogue, confidences) and its content (the measures, the values) are two facets of one book; not a position on a public question. Prod 2494."
     date_a: "2026-11-04"
     date_b: "2026-11-14"
+
+
+  - name: "FP_2588_branco_closing_remark"
+    fact_a: "Juan Branco a déclaré qu'il ne parlerait plus de la réception médiatique de son livre."
+    fact_b: "Juan Branco affirme que six mois après la parution de Crépuscule, aucune des informations brutes du livre n'a été reprise ou contre-enquêtée."
+    claimed_reason: "Après avoir promis de ne plus parler de la réception médiatique de son livre, il s'en plaint de nouveau dix jours plus tard."
+    expect: drop
+    bucket: vague_vs_specific
+    notes: "« Je n'en parlerai plus. La démonstration est faite. » closes a subject, it is not a pledge. Prod 2587, 2588, 2589 (one fact, three pairs)."
+    date_a: "2019-05-07"
+    date_b: "2019-05-17"
+
+
+  - name: "FP_2585_melenchon_denial_answers_accusation"
+    fact_a: "À la fin de l'été 2018, Jean-Luc Mélenchon a proposé à Manon Aubry d'être tête de liste des Insoumis pour les élections européennes de 2019."
+    fact_b: "Jean-Luc Mélenchon a affirmé n'avoir placé personne et ne jamais placer personne sur la liste, déclarant qu'il n'y a de place dans les rangs de La France insoumise que pour les combattants."
+    claimed_reason: "Il affirme n'avoir placé personne sur la liste, alors qu'il avait proposé à Manon Aubry d'en être la tête de liste."
+    expect: drop
+    bucket: different_subjects
+    notes: "« Je n'ai placé personne » answers the accusation of relatives on the list (his son-in-law, his ex-partner); offering the head of list is not that. Prod 2585."
+    date_a: "2018-08-01"
+    date_b: "2019-04-05"
+
+
+  - name: "FP_2582_dupont_aignan_list_new_head"
+    fact_a: "Nicolas Dupont-Aignan soutient la candidature de Benoît Kandel aux régionales en Provence-Alpes-Côte d'Azur sous l'étiquette « La droite et les Républicains »."
+    fact_b: "Nicolas Dupont-Aignan a lancé à Marseille la liste indépendante de Debout la France pour les élections régionales en PACA, menée par Noël Chuisano et Stéphanie Gibaud."
+    claimed_reason: "Il soutenait la liste de Benoît Kandel en PACA, puis a lancé une liste indépendante concurrente de Debout la France un mois plus tard."
+    expect: drop
+    bucket: same_direction
+    notes: "Kandel led the Debout la France list until May 2021, Chuisano replaced him: one list, two heads. Nothing says the second list ran against the first. Prod 2582."
+    date_a: "2021-04-09"
+    date_b: "2021-05-12"
