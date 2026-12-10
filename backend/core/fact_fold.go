@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -80,8 +79,22 @@ type FoldOptions struct {
 	// verdict covers (occurrence_checks). By default a stored verdict stands:
 	// asking again only replays the gate's variance.
 	AskAll bool
-	// Asked, when set, counts the gate calls (a sweep's budget).
-	Asked *atomic.Int64
+	// budget, when set, is the sweep's cap on the gate calls: each call
+	// takes one before it is made, and the fold stops before the call the cap
+	// has no room for (FoldCapError).
+	budget *callBudget
+}
+
+// FoldCapError is the fold of a person stopped at the gate call the sweep's
+// budget had no room for. The verdicts asked before it are stored
+// (occurrence_checks): the next fold of the person asks only the others.
+type FoldCapError struct {
+	Person string
+	Max    int64
+}
+
+func (e *FoldCapError) Error() string {
+	return fmt.Sprintf("fold %s: the budget of %d gate calls is spent", e.Person, e.Max)
 }
 
 // DefaultFoldOptions are the thresholds `dm facts fold` uses. TextFloor is
@@ -215,8 +228,8 @@ func FoldClustersForPerson(ctx context.Context, storer FactFoldStorer, judge Sam
 		if v, ok := stored[k]; ok {
 			return v, nil
 		}
-		if opts.Asked != nil {
-			opts.Asked.Add(1)
+		if !opts.budget.take() {
+			return OccurrenceDifferent, &FoldCapError{Person: p.Name, Max: opts.budget.max}
 		}
 		v, err := judge.IsSameOccurrence(ctx,
 			ClaimEvidence{Text: facts[i].Text, Sources: sources[facts[i].ID]},
@@ -239,6 +252,12 @@ func FoldClustersForPerson(ctx context.Context, storer FactFoldStorer, judge Sam
 		// puts same-topic-but-different claims above 0.80 too, so no
 		// similarity level is trusted on its own).
 		verdict, jErr := ask(i, j)
+		var capErr *FoldCapError
+		if errors.As(jErr, &capErr) {
+			// A cut fold groups nothing: the pairs not asked would read as
+			// distinct. The person stays to fold.
+			return nil, jErr
+		}
 		if errors.Is(jErr, llm.ErrUnavailable) {
 			// No pair can be judged until the LLM serves again: a fold that
 			// went on would read every pair as distinct.
@@ -263,7 +282,12 @@ func FoldClustersForPerson(ctx context.Context, storer FactFoldStorer, judge Sam
 		if !evidence[key(facts[i].ID, facts[j].ID)] {
 			continue
 		}
-		if verdict, jErr := ask(i, j); jErr == nil && verdict.Groupable() {
+		verdict, jErr := ask(i, j)
+		var capErr *FoldCapError
+		if errors.As(jErr, &capErr) {
+			return nil, jErr
+		}
+		if jErr == nil && verdict.Groupable() {
 			log.Warn().
 				Int64("contradiction_id", contradicted[key(facts[i].ID, facts[j].ID)]).
 				Int64("fact_a", facts[i].ID).
