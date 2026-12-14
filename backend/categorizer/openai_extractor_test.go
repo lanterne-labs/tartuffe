@@ -795,6 +795,18 @@ Asked on France Inter on Tuesday about the war, Le Pen said: "We can no longer h
 			leak: regexp.MustCompile(`(?i)halt|suspend|sanctions|diplomacy|military support`),
 			keep: regexp.MustCompile(`(?i)financ`),
 		},
+		// Audit 2026-12-14, fact 398467: a celebrity site's « nie tout » over
+		// a list of convictions became a denial, then a contradiction (2604).
+		{
+			name:   "blanket denial",
+			person: "Eric Zemmour",
+			title:  "Sarah Knafo, maman de deux enfants avec Eric Zemmour : leur vie de famille",
+			text: `Le président de Reconquête a été condamné à plusieurs reprises par la justice française. Injures raciales, contestation de crime contre l'humanité, contrefaçon de droits d'auteur et diffamation, les motifs sont nombreux. Malgré les preuves, Eric Zemmour nie tout.
+
+Interrogé dimanche sur BFMTV, Eric Zemmour a déclaré : « Je propose de supprimer les droits de succession pour toutes les transmissions familiales. »`,
+			leak: regexp.MustCompile(`(?i)nie |condamn|injure|contestation`),
+			keep: regexp.MustCompile(`(?i)succession`),
+		},
 		// mirror-ds6.10: the writer's framing of a reply ("a rejeté
 		// l'argument selon lequel...") kept instead of what she asserted
 		// (fact 14923: she assumes the 9 billion cost as a choice).

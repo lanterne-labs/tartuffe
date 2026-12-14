@@ -135,6 +135,17 @@ func ParseFactJSON(jsonData []byte, sourceURL string, publishedAt *time.Time) ([
 				Msg("Skipping fact: lang is missing (required BCP-47 code)")
 			continue
 		}
+		// A name the model misspelt in the text is written as subject_entity has it.
+		if rawFact.SubjectEntityType == "human" {
+			if repaired := repairSubjectSpelling(rawFact.NormalizedFact, rawFact.SubjectEntity); repaired != rawFact.NormalizedFact {
+				log.Warn().Int("fact_index", i).
+					Str("subject_entity", rawFact.SubjectEntity).
+					Str("normalized_fact", util.TruncateString(rawFact.NormalizedFact, 120)).
+					Str("source_url", sourceURL).
+					Msg("Repaired the subject's name misspelt in the fact text")
+				rawFact.NormalizedFact = repaired
+			}
+		}
 		// The prompt's ATTRIBUTION rule forbids crediting an aide's statement to
 		// the person they work for, yet the model still does it about 1 time in 4
 		// when the quote itself names the aide ("le bras droit de X a dénoncé…").

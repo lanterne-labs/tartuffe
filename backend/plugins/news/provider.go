@@ -263,6 +263,8 @@ func (p *Provider) CollectFacts(ctx context.Context, target plugins.Target, opts
 	// whose dated results are all outside did not apply the range, and its
 	// window is not logged as searched: the task waits for a provider that
 	// applies it.
+	// A satire site's page is not news: its "facts" are invented.
+	newsResults = withoutSatire(newsResults)
 	found := len(newsResults)
 	newsResults, ignored := resultsInWindow(newsResults, opts.DateFrom, opts.DateTo)
 	if ignored {
