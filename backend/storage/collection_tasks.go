@@ -258,6 +258,17 @@ func (s *PostgresStorer) CountCollectionTasks(ctx context.Context) (map[string]i
 
 // CountPendingTasksBelow returns the pending tasks of a priority under
 // priority: the backfills, under the watch list's.
+// CountPendingPluginTasksBelow counts the pending tasks of one plugin below a
+// priority: its backfills that wait.
+func (s *PostgresStorer) CountPendingPluginTasksBelow(ctx context.Context, plugin string, priority int) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM collection_tasks WHERE status = 'pending' AND plugin = $1 AND priority < $2`, plugin, priority).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("pending tasks of %s: %w", plugin, err)
+	}
+	return n, nil
+}
+
 func (s *PostgresStorer) CountPendingTasksBelow(ctx context.Context, priority int) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM collection_tasks WHERE status = 'pending' AND priority < $1`, priority).Scan(&n)

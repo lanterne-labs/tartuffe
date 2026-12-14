@@ -2,6 +2,7 @@ package digest
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -130,4 +131,25 @@ func TestDigestSeatsOut(t *testing.T) {
 	require.NoError(t, d.Tick(ctx))
 	require.Len(t, sent, 3)
 	assert.Contains(t, sent[2], "⚠️ À regarder : le flux du jour tourne encore")
+}
+
+// TestDigestMore: a module adds its line to what needs a person; a module
+// with nothing to say, or one that fails, adds none and the digest still goes.
+func TestDigestMore(t *testing.T) {
+	zone, _ := time.LoadLocation("Europe/Paris")
+	now := time.Date(2026, 12, 14, 8, 1, 0, 0, zone)
+	store := &fakeStore{counts: Counts{Facts: 5}}
+	var sent []string
+	d := &Digest{Store: store, Hour: 8, Zone: zone,
+		Send: func(_ context.Context, m string) error { sent = append(sent, m); return nil },
+		Now:  func() time.Time { return now },
+		More: []func(context.Context) (string, error){
+			func(context.Context) (string, error) { return "", nil },
+			func(context.Context) (string, error) { return "", errors.New("the account did not answer") },
+			func(context.Context) (string, error) { return "12 collecte(s) Twitter attendent du crédit", nil },
+		}}
+	require.NoError(t, d.Tick(context.Background()))
+	require.Len(t, sent, 1)
+	assert.Contains(t, sent[0], "⚠️ À regarder : 12 collecte(s) Twitter attendent du crédit")
+	assert.NotContains(t, sent[0], "did not answer", "the digest never prints an error")
 }

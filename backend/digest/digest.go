@@ -53,7 +53,10 @@ type Digest struct {
 	Errors *ErrorCounter
 	// FeedRunning says whether the feed runs now (nil: not known).
 	FeedRunning func() bool
-	Now         func() time.Time
+	// More are the lines other modules add to what needs a person: each
+	// gives its line, or none. One that fails is logged and left out.
+	More []func(ctx context.Context) (string, error)
+	Now  func() time.Time
 }
 
 // ErrorsWorthALook is how many errors logged over the period make a line of
@@ -166,6 +169,16 @@ func (d *Digest) attention(ctx context.Context, now time.Time, c Counts, llmOut 
 	}
 	if c.FailedTasks > 0 {
 		out = append(out, fmt.Sprintf("%d collecte(s) en échec", c.FailedTasks))
+	}
+	for _, more := range d.More {
+		line, err := more(ctx)
+		if err != nil {
+			log.Warn().Err(err).Msg("digest: a line of what needs a person was not read")
+			continue
+		}
+		if line != "" {
+			out = append(out, line)
+		}
 	}
 	if d.Errors != nil {
 		if n := d.Errors.Count(); n >= ErrorsWorthALook {
