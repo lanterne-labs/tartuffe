@@ -21,6 +21,24 @@ const WindowDays = 3
 // period of the task, and reads the plugin's fetch log for the coverage.
 type PluginRunner struct {
 	Deps *deps.Deps
+	// Gate says whether a task may run now (nil: every task runs). Its error
+	// is the outcome of the task: one that wraps search.ErrQuota puts the
+	// task back to wait (a backfill that would empty a prepaid account).
+	Gate func(ctx context.Context, task storage.CollectionTask) error
+}
+
+// Backfill reports whether a task is a backfill: any task below the watch
+// list's priority. The watch list (yesterday, for the candidates) goes first
+// and keeps what a backfill must leave.
+func Backfill(task storage.CollectionTask) bool {
+	return task.Priority < watchPriority
+}
+
+// PendingBackfills counts the pending backfill tasks of a plugin.
+func PendingBackfills(ctx context.Context, store interface {
+	CountPendingPluginTasksBelow(ctx context.Context, plugin string, priority int) (int, error)
+}, plugin string) (int, error) {
+	return store.CountPendingPluginTasksBelow(ctx, plugin, watchPriority)
 }
 
 // PeriodPlugins lists the registered plugins that read their source by date
@@ -37,6 +55,11 @@ func PeriodPlugins() []string {
 
 // Run implements Runner.
 func (r PluginRunner) Run(ctx context.Context, task storage.CollectionTask) (Outcome, error) {
+	if r.Gate != nil {
+		if err := r.Gate(ctx, task); err != nil {
+			return Outcome{}, err
+		}
+	}
 	p, err := pipeline.Find(task.Plugin)
 	if err != nil {
 		return Outcome{}, err

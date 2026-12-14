@@ -18,6 +18,7 @@ import (
 	"digital-mirror/backend/metrics"
 	"digital-mirror/backend/polls"
 	"digital-mirror/backend/storage"
+	"digital-mirror/backend/twittercredit"
 	"digital-mirror/backend/worker"
 
 	"github.com/joho/godotenv"
@@ -116,9 +117,24 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	d := deps.New(storer)
 	hk := worker.NewHousekeeping(storer, d)
-	startDigest(ctx, storer, hk.Feeding)
+	// The twitterapi.io account is prepaid: a backfill leaves a reserve for
+	// the daily watch, and the digest says when backfills wait for credit.
+	reserve := twittercredit.ReserveFromEnv()
+	startDigest(ctx, storer, hk.Feeding, func(ctx context.Context) (string, error) {
+		waiting, err := worker.PendingBackfills(ctx, storer, twitterPlugin)
+		if err != nil {
+			return "", err
+		}
+		return reserve.Attention(ctx, waiting)
+	})
+	runner := worker.PluginRunner{Deps: d, Gate: func(ctx context.Context, task storage.CollectionTask) error {
+		if task.Plugin == twitterPlugin && worker.Backfill(task) {
+			return reserve.Backfill(ctx)
+		}
+		return nil
+	}}
 
-	err = worker.Run(ctx, storer, worker.PluginRunner{Deps: d}, hk, opts)
+	err = worker.Run(ctx, storer, runner, hk, opts)
 	if errors.Is(err, context.Canceled) {
 		log.Info().Msg("Worker stopped")
 		return nil
@@ -126,11 +142,15 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	return err
 }
 
+// twitterPlugin is the name of the plugin that reads twitterapi.io.
+const twitterPlugin = "twitter"
+
 // startDigest sends the daily digest on Telegram (backend/digest): the new
 // facts and contradictions, the ballots of the vote, and whether something
 // needs a person. DIGEST_AT is its time of day in Paris (default "08:00";
-// "none": no digest).
-func startDigest(ctx context.Context, storer *storage.PostgresStorer, feedRunning func() bool) {
+// "none": no digest). more are the lines other modules add to what needs a
+// person (digest.Digest.More).
+func startDigest(ctx context.Context, storer *storage.PostgresStorer, feedRunning func() bool, more ...func(ctx context.Context) (string, error)) {
 	at := os.Getenv("DIGEST_AT")
 	if at == "" {
 		at = "08:00"
@@ -157,7 +177,7 @@ func startDigest(ctx context.Context, storer *storage.PostgresStorer, feedRunnin
 	errs := &digest.ErrorCounter{LLMOut: func() bool { return !llm.SeatsServing() }}
 	log.Logger = log.Logger.Hook(errs)
 	d := &digest.Digest{Store: storage.NewDigestStore(storer), Send: notifier.Send, Hour: clock.Hour(), Min: clock.Minute(), Zone: zone,
-		MaintenanceEvery: worker.MaintenanceEvery(), Errors: errs, FeedRunning: feedRunning, Now: time.Now}
+		MaintenanceEvery: worker.MaintenanceEvery(), Errors: errs, FeedRunning: feedRunning, More: more, Now: time.Now}
 	// VOTE_POLLS names the isoloir poll of each event ("slug:id,…"), VOTE_MIRROR
 	// the mirror its tallies are read from (default the site's).
 	vote, err := polls.FeaturedVote(polls.NewPGStore(storer.Pool()), os.Getenv("VOTE_POLLS"), os.Getenv("VOTE_MIRROR"))
