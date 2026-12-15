@@ -353,3 +353,73 @@ func (s *PostgresStorer) MarkRefetchFailed(ctx context.Context, url, reason stri
 	}
 	return nil
 }
+
+// SaveUnreadDocuments stores pages a search found and no reader could read
+// yet (core.DocUnread), without content. A URL that already has a document,
+// in any state, keeps it.
+func (s *PostgresStorer) SaveUnreadDocuments(ctx context.Context, docs []core.SourceDocument) error {
+	for _, doc := range docs {
+		meta := []byte("{}")
+		if doc.Metadata != nil {
+			var err error
+			if meta, err = json.Marshal(doc.Metadata); err != nil {
+				return fmt.Errorf("encoding metadata of %s: %w", doc.URL, err)
+			}
+		}
+		var personID *int64
+		if doc.PersonID != 0 {
+			id := doc.PersonID
+			personID = &id
+		}
+		if _, err := s.pool.Exec(ctx, `
+			INSERT INTO source_documents (source_type, url, person_id, title, content, published_at, metadata, state)
+			VALUES ($1, $2, $3, $4, '', $5, $6, $7)
+			ON CONFLICT (source_type, url) DO NOTHING`,
+			doc.SourceType, doc.URL, personID, doc.Title, doc.PublishedAt, meta, core.DocUnread); err != nil {
+			return fmt.Errorf("saving the unread document %s: %w", doc.URL, err)
+		}
+	}
+	return nil
+}
+
+// ListUnreadDocuments returns the pages of the person still to read
+// (core.DocUnread), the oldest first.
+func (s *PostgresStorer) ListUnreadDocuments(ctx context.Context, sourceType string, personID int64, limit int) ([]core.SourceDocument, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, source_type, url, COALESCE(person_id, 0), title, content, published_at, metadata,
+		       fetched_at, state, attempts, facts_count
+		FROM source_documents
+		WHERE source_type = $1 AND person_id = $2 AND state = $3
+		ORDER BY fetched_at, id
+		LIMIT $4`, sourceType, personID, core.DocUnread, limit)
+	if err != nil {
+		return nil, fmt.Errorf("listing unread %s documents: %w", sourceType, err)
+	}
+	defer rows.Close()
+	return scanDocuments(rows)
+}
+
+// CountUnreadDocuments counts the pages of the source type still to read.
+func (s *PostgresStorer) CountUnreadDocuments(ctx context.Context, sourceType string) (int, error) {
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM source_documents WHERE source_type = $1 AND state = $2`,
+		sourceType, core.DocUnread).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting unread %s documents: %w", sourceType, err)
+	}
+	return n, nil
+}
+
+// MarkDocumentUnreadable ends an unread document no reader can read: it is
+// failed with no attempt left, so its URL is not fetched again.
+func (s *PostgresStorer) MarkDocumentUnreadable(ctx context.Context, id int64, readErr error) error {
+	msg := ""
+	if readErr != nil {
+		msg = readErr.Error()
+	}
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE source_documents SET state = $2, last_error = $3, attempts = $4, extracted_at = NOW()
+		WHERE id = $1 AND state = $5`, id, core.DocFailed, msg, core.MaxExtractionAttempts, core.DocUnread); err != nil {
+		return fmt.Errorf("marking document %d unreadable: %w", id, err)
+	}
+	return nil
+}

@@ -153,3 +153,51 @@ func TestListUnfinishedDocumentsPublishedSince(t *testing.T) {
 	require.Len(t, windowed, 1)
 	require.Equal(t, ids["https://d.test/recent"], windowed[0].ID)
 }
+
+// An unread page waits without content: the unfinished listing leaves it out,
+// its URL is known, a read saves it as fetched, and a page no reader can read
+// is ended.
+func TestUnreadDocuments(t *testing.T) {
+	storer, teardown := setupTestDB(t)
+	defer teardown()
+	ctx := context.Background()
+
+	pid, _, err := storer.AddPerson(ctx, "unread person")
+	require.NoError(t, err)
+	_, err = storer.SaveFetchedDocuments(ctx, []core.SourceDocument{{SourceType: "news", URL: "https://u.test/known", PersonID: pid, Content: "body"}})
+	require.NoError(t, err)
+
+	require.NoError(t, storer.SaveUnreadDocuments(ctx, []core.SourceDocument{
+		{SourceType: "news", URL: "https://u.test/a", PersonID: pid, Title: "A"},
+		{SourceType: "news", URL: "https://u.test/b", PersonID: pid, Title: "B"},
+		{SourceType: "news", URL: "https://u.test/known", PersonID: pid, Title: "known"},
+	}))
+
+	unread, err := storer.ListUnreadDocuments(ctx, "news", pid, 10)
+	require.NoError(t, err)
+	require.Len(t, unread, 2, "a page already stored keeps its document")
+	n, err := storer.CountUnreadDocuments(ctx, "news")
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, n, 2)
+
+	unfinished, err := storer.ListUnfinishedDocuments(ctx, "news", pid, time.Time{}, 10)
+	require.NoError(t, err)
+	require.Len(t, unfinished, 1, "an unread page has nothing to extract")
+	known, err := storer.KnownDocumentURLs(ctx, "news", []string{"https://u.test/a"})
+	require.NoError(t, err)
+	require.True(t, known["https://u.test/a"], "the search does not fetch it again")
+
+	_, err = storer.SaveFetchedDocuments(ctx, []core.SourceDocument{{SourceType: "news", URL: "https://u.test/a", PersonID: pid, Content: "read at last"}})
+	require.NoError(t, err)
+	for _, d := range unread {
+		if d.URL == "https://u.test/b" {
+			require.NoError(t, storer.MarkDocumentUnreadable(ctx, d.ID, errors.New("HTTP 404")))
+		}
+	}
+	unread, err = storer.ListUnreadDocuments(ctx, "news", pid, 10)
+	require.NoError(t, err)
+	require.Empty(t, unread)
+	unfinished, err = storer.ListUnfinishedDocuments(ctx, "news", pid, time.Time{}, 10)
+	require.NoError(t, err)
+	require.Len(t, unfinished, 2, "the page read waits for its extraction; the ended one has no attempt left")
+}

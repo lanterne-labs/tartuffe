@@ -22,6 +22,10 @@ import (
 //	   │                                 the row stays: the URL is never fetched again)
 //	   └──extract err─▶ failed ──retry─▶ extracted | failed  (until MaxExtractionAttempts)
 //
+// A page a search found and no reader could read yet, because the paid reader
+// is out of credit, waits in the state unread, without content: the plugin
+// reads it again at a later run and then saves it as fetched.
+//
 // A failure because the LLM was unreachable (llm.ErrUnavailable), or because
 // the run was cancelled, leaves the document as it was: the attempts count
 // only failures of the document.
@@ -49,6 +53,8 @@ const (
 	DocFetched   = "fetched"
 	DocExtracted = "extracted"
 	DocFailed    = "failed"
+	// DocUnread is a page found and not read yet: it has no content.
+	DocUnread = "unread"
 )
 
 // MaxExtractionAttempts bounds how many runs retry a failed document.
