@@ -140,6 +140,8 @@ type Provider struct {
 	Embedder *embedding.OpenAIEmbeddingGenerator
 	// Storer persists facts to the database.
 	Storer *storage.PostgresStorer
+	// Unread stores the pages no reader could read yet (unread.go); nil: Storer.
+	Unread UnreadStore
 	// StanceManager routes every newly inserted fact through stance processing.
 	// It is required (every fact must have a stance) — callers must set it
 	// before invoking the provider.
@@ -612,7 +614,7 @@ func (p *Provider) extractAndInsertFromArticles(
 
 	var docs []core.SourceDocument
 	var nothingToExtract []string
-	var readerOut error // a page the fallback reader refused for its credit
+	var unread []core.SourceDocument // the pages the fallback reader refused for its credit
 	for i, article := range articlesToProcess {
 		content := extractedContents[i]
 		if final, ok := redirected[i]; ok {
@@ -625,7 +627,16 @@ func (p *Provider) extractAndInsertFromArticles(
 		}
 		if extractErr := extractionErrors[i]; extractErr != nil {
 			if errors.Is(extractErr, extractor.ErrQuota) {
-				readerOut = extractErr
+				// The reader that could read it is out of credit: the page
+				// waits, and a later run reads it (unread.go).
+				unread = append(unread, core.SourceDocument{
+					SourceType:  "news",
+					URL:         article.Link,
+					PersonID:    target.PersonID,
+					Title:       article.Title,
+					PublishedAt: documentDate(nil, article.Date, article.Link, opts.DateTo, time.Now()),
+					Metadata:    documentMetadata(article, target, opts),
+				})
 			}
 			log.Error().Err(extractErr).Str("url", article.Link).Msg("Failed to extract content")
 			result.Errors = append(result.Errors, extractErr)
@@ -673,14 +684,13 @@ func (p *Provider) extractAndInsertFromArticles(
 			return err
 		}
 	}
-	if readerOut != nil {
-		// The pages the local fetch cannot read went to a reader that is out
-		// of credit: they are not stored, so a window logged as fetched would
-		// lose them for good (2026-11-21: 15 766 pages in a day). The window
-		// stays open and the task waits, as for a search quota; the pages
-		// read are stored and are not read again.
-		return errors.Join(fmt.Errorf("%w: %w", search.ErrQuota, readerOut),
-			p.extractStoredDocuments(ctx, target, affiliatedParties, opts, result))
+	// The pages the local fetch cannot read went to a reader that is out of
+	// credit. They are stored as unread and the window closes: until
+	// 2026-12-15 the window stayed open and the task waited, so each retry ran
+	// the search again for pages that were still refused (196 watch tasks
+	// waited that day).
+	if err := p.keepUnread(ctx, target, unread); err != nil {
+		return err
 	}
 	result.fetched = true
 
@@ -697,6 +707,9 @@ func (p *Provider) extractStoredDocuments(ctx context.Context, target plugins.Ta
 		return nil
 	}
 	result.storedExtracted = true
+	if !opts.CacheOnly {
+		p.readUnread(ctx, target, p.contentExtractorFor(target, opts), opts)
+	}
 	inserter := p.newFactInserter()
 	// The documents are extracted at once (ProcessOptions.Parallel): each
 	// counts into its own Result, added to result under mu.

@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-15: A page the paid reader refuses no longer holds a news window open
+
+- **State found.** 196 watch tasks of the news waited with « search quota exhausted: page reader out of credit ». The reader that reads the pages the local fetch cannot read (a 403, a thin text) has had no credit since 10 December. Since 22 November such a page kept its search window open and made the task wait 6 hours, so each retry ran the paid search again for pages that were still refused: 1 010 refused reads and 353 failed targets in one day.
+- **What.** The page is stored without content in the state `unread` (`backend/plugins/news/unread.go`) and the window closes. Each later run of the person reads the oldest unread pages again, 20 at most; the first page the reader still refuses ends the try, so a reader without credit costs one refused request per run. A page no reader can read is ended. The daily digest says how many pages wait from 50.
+- **Not shipped.** A clause of the extraction prompt for a list of headlines of other videos or dispatches (facts 411294, 411221) is written with its case, but the API key has no credit to measure it: it waits in a bd issue.
+- **Lesson.** A wait written for a short outage must not repeat paid work while it waits. Store what is owed and close the step.
+
 ## 2026-12-05: A full pass over the contradictions on the site: 51 removed, four judge rules widened
 
 - **State found.** The owner saw false contradictions on the site. A pass over all 129 removed 13 in the audit and 38 more: 81 remain. Causes: an election result or a dissolution between two opinions (Bertrand 2375, Le Pen 2401); two measures that only look alike (the staff in place and the new hires, « groupes » and « classes de niveau », a tax rise and a tax cut); press revelations read as a finding (Bardella 2403); a rhetorical « jamais » (Panot 2271); a general value against a measure framed otherwise (Mélenchon 2540); two perimeters of a primary (Glucksmann 2513); a fact grouping two people under one verb (Retailleau 2411); doubtful sources (an opposing party's own site, foreign paraphrases); one reversal shown several times (8 pairs); and 12 open rows.

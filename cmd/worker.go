@@ -16,6 +16,7 @@ import (
 	"digital-mirror/backend/digest"
 	"digital-mirror/backend/llm"
 	"digital-mirror/backend/metrics"
+	"digital-mirror/backend/plugins/news"
 	"digital-mirror/backend/polls"
 	"digital-mirror/backend/storage"
 	"digital-mirror/backend/twittercredit"
@@ -126,7 +127,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 			return "", err
 		}
 		return reserve.Attention(ctx, waiting)
-	})
+	}, news.UnreadLine(storer))
 	runner := worker.PluginRunner{Deps: d, Gate: func(ctx context.Context, task storage.CollectionTask) error {
 		if task.Plugin == twitterPlugin && worker.Backfill(task) {
 			return reserve.Backfill(ctx)
