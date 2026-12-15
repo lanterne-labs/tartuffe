@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-15: A weekday in a fact's text now agrees with its date
+
+- **State found.** An article says « samedi » and the extraction computes the day from the article's date. It often gives the article's own day: « samedi 4 octobre 2026 » is a Sunday. 69 of the 814 facts that name a weekday beside a date had the wrong day, 30 of them facts of candidates, and 10 had a statement date on that wrong day. The code corrects 65 of them; 4 are 3 days away and were corrected by hand.
+- **What.** The weekday is the article's word, so the code keeps it and moves the day to the nearest day that has it, when that day is 1 or 2 days away (`categorizer.weekdayDates`, called by the fact parser). A statement date on the wrong day moves with it. At 3 days the code keeps the text: the Monday before and the Monday after are as likely.
+- **Repair.** `dm facts weekday-dates` (dry run by default, `--apply`) corrects the stored facts.
+- **Lesson.** A model copies words well and computes dates badly. A date the code can check against a word of the source is checked in code.
+
 ## 2026-12-15: A page the paid reader refuses no longer holds a news window open
 
 - **State found.** 196 watch tasks of the news waited with « search quota exhausted: page reader out of credit ». The reader that reads the pages the local fetch cannot read (a 403, a thin text) has had no credit since 10 December. Since 22 November such a page kept its search window open and made the task wait 6 hours, so each retry ran the paid search again for pages that were still refused: 1 010 refused reads and 353 failed targets in one day.

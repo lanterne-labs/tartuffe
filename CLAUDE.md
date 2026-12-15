@@ -34,6 +34,8 @@ go build -o dm .                                # Build binary
                                                 # inserter does not store them again when their document is extracted again
 ./dm facts refetch-articles --apply             # Read again the news pages whose text was not kept (before 2026-10-30) and store it: the date finder
                                                 # and the explanation writer read the article around a quote
+./dm facts weekday-dates --apply                # Correct the stored fact texts whose weekday is not the weekday of the day beside it (« samedi 4 octobre 2026 », a Sunday);
+                                                # new facts are corrected at extraction
 ./dm facts statement-dates --apply              # Date the statements the text or the article dates before their source (a 2013 quote in a 2026 article);
                                                 # --recheck-before <RFC 3339> reads again, with their article, the facts left without a date
 ./dm facts statement-days --apply               # Find on the web the exact day of the statements dated to a year or a month ("2013" becomes "8 avril 2013")

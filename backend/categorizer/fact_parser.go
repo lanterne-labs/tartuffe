@@ -190,14 +190,24 @@ func ParseFactJSON(jsonData []byte, sourceURL string, publishedAt *time.Time) ([
 			}
 		}
 
+		// A weekday beside a day it is not the weekday of: the day is moved, and
+		// a statement date that was the wrong day moves with it.
+		factText, dayShifts := weekdayDates(isoDatesInWords(rawFact.NormalizedFact, rawFact.Lang))
+		if statementDate != nil && backend.DatePrecisionOf(*statementDate) == backend.DatePrecisionDay {
+			if to, ok := ShiftedDay(*statementDate, dayShifts); ok {
+				moved := backend.WithDatePrecision(to, backend.DatePrecisionDay)
+				statementDate = &moved
+			}
+		}
+
 		finalFacts = append(finalFacts, backend.Fact{
-			SubjectEntity:        rawFact.SubjectEntity,                                 // Primary entity this fact is about
-			SubjectEntityType:    rawFact.SubjectEntityType,                             // Entity type (human/party/organization)
-			NormalizedFactText:   isoDatesInWords(rawFact.NormalizedFact, rawFact.Lang), // Native-language fact text, dates in words
-			NormalizedFactTextEn: rawFact.NormalizedFactEn,                              // English translation (empty if source is English)
-			Lang:                 rawFact.Lang,                                          // BCP-47 source language
-			EmbeddingText:        rawFact.EmbeddingText,                                 // Name-free version for embeddings
-			OriginalQuote:        html.UnescapeString(rawFact.OriginalQuote),            // Map to correct field
+			SubjectEntity:        rawFact.SubjectEntity,                      // Primary entity this fact is about
+			SubjectEntityType:    rawFact.SubjectEntityType,                  // Entity type (human/party/organization)
+			NormalizedFactText:   factText,                                   // Native-language fact text, dates in words, weekdays checked
+			NormalizedFactTextEn: rawFact.NormalizedFactEn,                   // English translation (empty if source is English)
+			Lang:                 rawFact.Lang,                               // BCP-47 source language
+			EmbeddingText:        rawFact.EmbeddingText,                      // Name-free version for embeddings
+			OriginalQuote:        html.UnescapeString(rawFact.OriginalQuote), // Map to correct field
 			CanonicalVerb:        rawFact.CanonicalVerb,
 			InvolvedPeople:       rawFact.InvolvedPeople, // Secondary people mentioned
 			SourceURL:            sourceURL,              // Add context passed from extractor

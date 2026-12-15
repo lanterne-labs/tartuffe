@@ -1658,3 +1658,35 @@ func halfVecOrNull(embedding []float32) any {
 	}
 	return pgvector.NewHalfVector(embedding)
 }
+
+// FactWeekdayDate is a fact whose text names a weekday beside a date, with
+// its statement date when that is known to the day.
+type FactWeekdayDate struct {
+	ID           int64
+	Text         string
+	StatementDay *time.Time
+}
+
+// ListFactsWithWeekdayDates returns the facts whose text holds a French date
+// written with its weekday ("le samedi 4 octobre 2026"), for the repair
+// `dm facts weekday-dates`.
+func (s *PostgresStorer) ListFactsWithWeekdayDates(ctx context.Context) ([]FactWeekdayDate, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, fact_text, CASE WHEN statement_date_precision = 'day' THEN statement_date END
+		FROM facts
+		WHERE fact_text ~* '(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+\d{1,2}(er)?\s+\S+\s+\d{4}'
+		ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("listing facts with a weekday date: %w", err)
+	}
+	defer rows.Close()
+	var out []FactWeekdayDate
+	for rows.Next() {
+		var f FactWeekdayDate
+		if err := rows.Scan(&f.ID, &f.Text, &f.StatementDay); err != nil {
+			return nil, fmt.Errorf("scanning fact: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
