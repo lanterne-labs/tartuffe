@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-16: A foreign party is no longer a tracked entity
+
+- **State found.** 56 foreign parties (AfD, Labour Party, Parti libéral du Québec) were tracked entities with 720 facts. About 4 more entered each month. The owner chose to remove them: the site follows French politics, and a foreign leader is tracked in person.
+- **What.** Rule R11 of the entity validator now rejects a foreign party, its local section and its parliamentary group, in any language. A party of a French overseas territory stays a French party.
+- **Measure.** `TestLLMFilter_ScopeGolden` on a seat (Sonnet): 16 of 16, with 6 new cases (three foreign parties rejected; a foreign leader, a French party and a Polynesian party accepted).
+- **Data.** The 720 facts and the 56 entities were deleted on 2026-12-16, with the owner's approval, and the scores were computed again.
+
 ## 2026-12-16: The decision model screens the pairs of the grouping gate
 
 - **State found.** The grouping gate (is this fact a second report of an older fact?) was one third of the LLM usage of the week to 2026-12-16: 102 839 calls on Opus, about 2 per candidate fact. The judge answered "different" for 88 % of the pairs.

@@ -166,7 +166,12 @@ a name that people actually use to refer to it (not a description).
       public body or assembly ("conseil administratif de la ville de genève",
       "syndicat des avocats du sénégal") are rejected too: the tracker follows
       French politicians and parties, and foreign politicians in person, not
-      states or foreign institutions.
+      states or foreign institutions. A FOREIGN political PARTY, its local
+      section or its parliamentary group ("alternative für deutschland",
+      "afd-bundestagsfraktion", "labour party", "parti libéral du québec",
+      "front national belge") is rejected too, whatever the language its name
+      is written in: its leaders are tracked in person. A party of a French
+      overseas territory ("tavini huiraatira") is a French party.
 
 ═══ DECISION RULE ═══
 
