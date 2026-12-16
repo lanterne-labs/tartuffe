@@ -57,6 +57,32 @@ func TestLLMFilter_ScopeGolden(t *testing.T) {
 			name: "prefecture de maine-et-loire", entityType: "organization", wantReal: false,
 			pages: []WikiPage{{Lang: "fr", Title: "Préfecture de Maine-et-Loire", Extract: "La préfecture de Maine-et-Loire est l'administration de l'État dans le département, dirigée par le préfet, à Angers."}},
 		},
+		// A foreign party is out of scope, its leaders stay tracked in person
+		// (owner's decision of 2026-12-16, mirror-5df).
+		{
+			name: "alternative fur deutschland", entityType: "party", wantReal: false,
+			pages: []WikiPage{{Lang: "fr", Title: "Alternative pour l'Allemagne", Extract: "Alternative für Deutschland (AfD) est un parti politique allemand d'extrême droite, fondé en 2013, représenté au Bundestag."}},
+		},
+		{
+			name: "parti liberal du quebec", entityType: "party", wantReal: false,
+			pages: []WikiPage{{Lang: "fr", Title: "Parti libéral du Québec", Extract: "Le Parti libéral du Québec (PLQ) est un parti politique québécois fédéraliste, représenté à l'Assemblée nationale du Québec."}},
+		},
+		{
+			name: "labour party", entityType: "party", wantReal: false,
+			pages: []WikiPage{{Lang: "en", Title: "Labour Party (Norway)", Extract: "The Labour Party is a social-democratic political party in Norway. It is the largest party in the Storting."}},
+		},
+		{
+			name: "alice weidel", entityType: "human", wantReal: true,
+			pages: []WikiPage{{Lang: "fr", Title: "Alice Weidel", Extract: "Alice Weidel est une femme politique allemande, coprésidente de l'Alternative pour l'Allemagne (AfD) et présidente de son groupe au Bundestag."}},
+		},
+		{
+			name: "rassemblement national", entityType: "party", wantReal: true,
+			pages: []WikiPage{{Lang: "fr", Title: "Rassemblement national", Extract: "Le Rassemblement national (RN) est un parti politique français d'extrême droite, présidé par Jordan Bardella."}},
+		},
+		{
+			name: "tavini huiraatira", entityType: "party", wantReal: true,
+			pages: []WikiPage{{Lang: "fr", Title: "Tavini huiraatira", Extract: "Le Tavini huiraatira est un parti politique indépendantiste de Polynésie française, qui a des députés à l'Assemblée nationale."}},
+		},
 		{
 			name: "tribunal de l'union europeenne", entityType: "organization", wantReal: false,
 			pages: []WikiPage{{Lang: "fr", Title: "Tribunal (Union européenne)", Extract: "Le Tribunal est une juridiction de la Cour de justice de l'Union européenne, compétente en première instance pour les recours des particuliers et des entreprises."}},
