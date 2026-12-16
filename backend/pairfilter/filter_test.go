@@ -122,3 +122,62 @@ func TestFromEnv(t *testing.T) {
 		t.Fatal("a threshold of 2 must be refused")
 	}
 }
+
+func TestOccurrenceDecision(t *testing.T) {
+	var state, question atomic.Value
+	prob := 0.05
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			State     string `json:"state"`
+			Questions map[string]struct {
+				Instructions string `json:"instructions"`
+			} `json:"questions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decoding the request: %v", err)
+		}
+		state.Store(req.State)
+		question.Store(req.Questions["q"].Instructions)
+		json.NewEncoder(w).Encode(map[string]any{"answers": map[string]any{"q": map[string]any{"noul": prob}}})
+	}))
+	defer srv.Close()
+
+	d := NewOccurrenceDecision(srv.URL, "", DefaultOccurrenceThreshold)
+	pair := []Pair{{A: "fact a\n  source: x.com, published 2026-05-21, quote: \"qa\"", B: "fact b"}}
+	keep, err := d.Keep(context.Background(), pair)
+	if err != nil || keep[0] {
+		t.Fatalf("a pair under the threshold is cleared: got %v, %v", keep, err)
+	}
+	want := "Statement A: fact a\n  source: x.com, published 2026-05-21, quote: \"qa\"\n\nStatement B: fact b"
+	if got := state.Load(); got != want {
+		t.Errorf("state:\n%q\nwant:\n%q", got, want)
+	}
+	if got := question.Load(); got != occurrenceQuestion {
+		t.Errorf("the occurrence question is expected, got %q", got)
+	}
+	prob = 0.6
+	if keep, err = d.Keep(context.Background(), pair); err != nil || !keep[0] {
+		t.Fatalf("a pair above the threshold goes to the judge: got %v, %v", keep, err)
+	}
+}
+
+func TestOccurrenceFromEnv(t *testing.T) {
+	t.Setenv("PAIR_FILTER_URL", "")
+	if f, err := OccurrenceFromEnv(); err != nil || f.Name() != "all" {
+		t.Fatalf("no URL: no filter, got %v, %v", f, err)
+	}
+	t.Setenv("PAIR_FILTER_URL", "http://127.0.0.1:1/v1/systemone")
+	t.Setenv("OCCURRENCE_FILTER_THRESHOLD", "off")
+	if f, err := OccurrenceFromEnv(); err != nil || f.Name() != "all" {
+		t.Fatalf("off: no filter, got %v, %v", f, err)
+	}
+	t.Setenv("OCCURRENCE_FILTER_THRESHOLD", "2")
+	var bad InvalidThresholdError
+	if _, err := OccurrenceFromEnv(); !errors.As(err, &bad) {
+		t.Fatalf("an InvalidThresholdError is expected, got %v", err)
+	}
+	t.Setenv("OCCURRENCE_FILTER_THRESHOLD", "")
+	if f, err := OccurrenceFromEnv(); err != nil || !strings.HasPrefix(f.Name(), "occurrence decision model") {
+		t.Fatalf("a URL: the decision model, got %v, %v", f, err)
+	}
+}

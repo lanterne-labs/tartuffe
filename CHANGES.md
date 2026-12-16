@@ -2,6 +2,14 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-16: The decision model screens the pairs of the grouping gate
+
+- **State found.** The grouping gate (is this fact a second report of an older fact?) was one third of the LLM usage of the week to 2026-12-16: 102 839 calls on Opus, about 2 per candidate fact. The judge answered "different" for 88 % of the pairs.
+- **What.** The decision model of the GPU box, which already screens the pairs of the detection, now reads each pair of the gate first, with a question of its own (`pairfilter.NewOccurrenceDecision`). A pair it gives under 0.20 is recorded as two occurrences and the judge is not called (`core.couldBeOneOccurrence`). When the GPU box does not answer, every pair goes to the judge, as before.
+- **Measure.** 2 250 pairs the judge read in production (1 500 "different", 750 "same" or "bundle"), each fact with its sources. At 0.20 the model clears 67.5 % of the "different" pairs and 5 of the 750 others (0.7 %). 0.10: 55.5 % and 5. 0.30: 73.1 % and 10. 0.50: 80.9 % and 20. A first question that asked "could these report the same occurrence" cleared 41.5 % at the same loss: the word "could" makes the model lenient. On the 207 hard pairs a person labelled, 0.20 clears 18 of the 70 "different" and 2 of the 137 others.
+- **What an error costs.** A pair cleared by mistake leaves two reports of one statement as two facts. The screen never groups two facts, so it cannot join two different statements.
+- **Lesson.** Before a cheaper model replaces a judge, look at what the judge answers most: a screen for the common, easy answer removes more calls than a cheaper judge for all of them.
+
 ## 2026-12-15: A weekday in a fact's text now agrees with its date
 
 - **State found.** An article says « samedi » and the extraction computes the day from the article's date. It often gives the article's own day: « samedi 4 octobre 2026 » is a Sunday. 69 of the 814 facts that name a weekday beside a date had the wrong day, 30 of them facts of candidates, and 10 had a statement date on that wrong day. The code corrects 65 of them; 4 are 3 days away and were corrected by hand.
