@@ -50,6 +50,11 @@ type Decision struct {
 	key       string
 	threshold float64
 	client    *http.Client
+	// name, question and state are what one use of the model asks: the
+	// question it was measured with and how a pair is laid out for it.
+	name     string
+	question string
+	state    func(Pair) string
 
 	mu        sync.Mutex
 	restUntil time.Time
@@ -58,17 +63,23 @@ type Decision struct {
 // NewDecision returns the filter for the server at url (the full address of
 // its /v1/systemone). key is sent as a bearer token when not empty.
 func NewDecision(url, key string, threshold float64) *Decision {
-	return &Decision{url: url, key: key, threshold: threshold, client: &http.Client{Timeout: decisionTimeout}}
+	return &Decision{url: url, key: key, threshold: threshold, client: &http.Client{Timeout: decisionTimeout},
+		name: "decision model", question: decisionQuestion, state: conflictState}
 }
 
-func (d *Decision) Name() string { return "decision model" }
+// conflictState lays a pair out for decisionQuestion.
+func conflictState(p Pair) string {
+	return fmt.Sprintf("Statement A (%s): %s\n\nStatement B (%s): %s", dateOr(p.DateA), p.A, dateOr(p.DateB), p.B)
+}
+
+func (d *Decision) Name() string { return d.name }
 
 func (d *Decision) Keep(ctx context.Context, pairs []Pair) ([]bool, error) {
 	d.mu.Lock()
 	rest := time.Until(d.restUntil)
 	d.mu.Unlock()
 	if rest > 0 {
-		return nil, fmt.Errorf("decision model: resting %s after a failure", rest.Round(time.Second))
+		return nil, fmt.Errorf("%s: resting %s after a failure", d.name, rest.Round(time.Second))
 	}
 
 	keep := make([]bool, len(pairs))
@@ -90,7 +101,7 @@ func (d *Decision) Keep(ctx context.Context, pairs []Pair) ([]bool, error) {
 			d.restUntil = time.Now().Add(decisionRest)
 			d.mu.Unlock()
 		}
-		return nil, fmt.Errorf("decision model: %w", err)
+		return nil, fmt.Errorf("%s: %w", d.name, err)
 	}
 	return keep, nil
 }
@@ -98,9 +109,9 @@ func (d *Decision) Keep(ctx context.Context, pairs []Pair) ([]bool, error) {
 // couldConflict returns the model's probability that the pair could conflict.
 func (d *Decision) couldConflict(ctx context.Context, p Pair) (float64, error) {
 	body, err := json.Marshal(map[string]any{
-		"state": fmt.Sprintf("Statement A (%s): %s\n\nStatement B (%s): %s", dateOr(p.DateA), p.A, dateOr(p.DateB), p.B),
+		"state": d.state(p),
 		"questions": map[string]any{
-			"q": map[string]string{"type": "noul", "instructions": decisionQuestion},
+			"q": map[string]string{"type": "noul", "instructions": d.question},
 		},
 	})
 	if err != nil {

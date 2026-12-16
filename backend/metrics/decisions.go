@@ -38,6 +38,7 @@ const (
 	OutcomeFolded       = "folded"        // same position: kept in the claim group of the fact it restates
 	OutcomeDistinct     = "distinct"      // judged different: stored on its own
 	OutcomeGateError    = "gate_error"    // the judge failed twice; treated as distinct
+	OutcomeScreened     = "screened"      // a pair the occurrence screen cleared as different, without the judge
 
 	// StageStanceAssign
 	OutcomeStanceJoined      = "joined"       // an existing stance fit

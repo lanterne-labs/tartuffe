@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"digital-mirror/backend/llm"
+	"digital-mirror/backend/metrics"
+	"digital-mirror/backend/pairfilter"
 	_ "embed"
 	"fmt"
 	"strings"
@@ -14,6 +16,9 @@ import (
 // facts of one person report one occurrence (see claim_evidence.go).
 type FactDedupeAdjudicator struct {
 	client *llm.Client
+	// screen clears the pairs that plainly are two occurrences before the
+	// LLM reads them (occurrence_screen.go); nil: every pair goes to the LLM.
+	screen pairfilter.Filter
 }
 
 // NewFactDedupeAdjudicatorFromEnv builds an adjudicator from OPEN_AI_ env vars.
@@ -22,7 +27,11 @@ func NewFactDedupeAdjudicatorFromEnv() (*FactDedupeAdjudicator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &FactDedupeAdjudicator{client: client}, nil
+	screen, err := pairfilter.OccurrenceFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	return &FactDedupeAdjudicator{client: client, screen: screen}, nil
 }
 
 // IsSameOccurrence is the grouping gate: do the two facts report ONE
@@ -37,6 +46,10 @@ func NewFactDedupeAdjudicatorFromEnv() (*FactDedupeAdjudicator, error) {
 // groupable. "Same" needs both orders to say same; a "bundle" answer in
 // either order makes the pair contained.
 func (a *FactDedupeAdjudicator) IsSameOccurrence(ctx context.Context, x, y ClaimEvidence) (OccurrenceVerdict, error) {
+	if !couldBeOneOccurrence(ctx, a.screen, x, y) {
+		metrics.RecordDecision(metrics.StageFactDedupe, metrics.OutcomeScreened)
+		return OccurrenceDifferent, nil
+	}
 	first, err := a.askOccurrenceGate(ctx, x, y)
 	if err != nil || !first.Groupable() {
 		return first, err
