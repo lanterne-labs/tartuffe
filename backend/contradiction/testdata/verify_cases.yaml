@@ -1627,3 +1627,47 @@ cases:
     notes: "The first statement names who decides (the members); the withdrawal is put to their vote. Prod 2610."
     date_a: "2026-11-21"
     date_b: "2026-12-13"
+
+
+  - name: "FP_2630_bouamrane_pledge_of_effort"
+    fact_a: "Karim Bouamrane a affirmé avoir fait passer son ego, sa personne et ses états d'âme après l'objectif d'une victoire d'un candidat social-démocrate en 2027, pour justifier son retrait de la présidentielle au profit de Raphaël Glucksmann."
+    fact_b: "Karim Bouamrane a promis de tout faire pour qu'il y ait un bulletin Karim Bouamrane et qu'il gagne, afin de ne pas être résolu au dilemme d'un duel au second tour entre le candidat du Rassemblement national et Jean-Luc Mélenchon."
+    claimed_reason: "Il avait promis de tout faire pour un bulletin à son nom, puis il s'est retiré de la présidentielle au profit de Glucksmann."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "« Je ferai tout pour » pledges an effort, not a result. He withdrew at 3 percent in the polls, under the threshold he had stated (6 percent in December), for the candidate his party chose. Prod 2630, 2624."
+    date_a: "2026-12-15"
+    date_b: "2026-06-24"
+
+
+  - name: "FP_2632_bouamrane_status_then_withdrawal"
+    fact_a: "Karim Bouamrane a confirmé rester candidat à la présidence de la République."
+    fact_b: "Karim Bouamrane (Parti socialiste) s'est retiré de la course à l'élection présidentielle de 2027 le 3 décembre 2026."
+    claimed_reason: "Il a confirmé rester candidat le 2 décembre, puis s'est retiré le 3 décembre."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "« Vous êtes toujours candidat ? Oui, bien sûr » states his status that day; it does not pledge to stay. He had said he would go on only at 6 percent in the polls in December. Prod 2632."
+    date_a: "2026-12-02"
+    date_b: "2026-12-03"
+
+
+  - name: "FP_2617_retailleau_circular_tightens"
+    fact_a: "Bruno Retailleau, par sa circulaire du 23 janvier 2025, a fixé à sept années de présence la durée requise pour une régularisation (admission exceptionnelle au séjour), remplaçant les cinq ans de la circulaire Valls de 2012."
+    fact_b: "Bruno Retailleau affirme que les clandestins entrés en France ne devront jamais pouvoir prétendre à une régularisation."
+    claimed_reason: "Il affirmait que les clandestins ne devraient jamais être régularisés, puis a lui-même défini par circulaire les critères de leur régularisation."
+    expect: drop
+    bucket: same_direction
+    notes: "The circular makes the regularisation harder (seven years, not five): it advances the stated goal as far as a circular can, since the law provides the regularisation. Prod 2617."
+    date_a: "2025-01-23"
+    date_b: "2023-01-17"
+
+
+  - name: "FP_2623_melenchon_account_reformed_not_irregular"
+    fact_a: "La Commission nationale des comptes de campagne n'a pas remboursé environ 435 000 euros de factures (sur 10,7 millions) de la campagne présidentielle 2017 de Jean-Luc Mélenchon, au motif que ces prestations auraient été surfacturées."
+    fact_b: "Jean-Luc Mélenchon a affirmé que ses comptes de campagne sont parfaits, purs, sans aucune irrégularité, et que les accusations à ce sujet sont de la calomnie depuis des mois."
+    claimed_reason: "Mélenchon présente ses comptes comme parfaits et sans irrégularité, alors que la commission des comptes avait refusé de rembourser environ 435 000 euros de factures jugées surfacturées."
+    expect: drop
+    bucket: accusation_not_finding
+    notes: "The commission approved the account and its decision finds no irregularity; taking some expenses out of the reimbursement is its usual reformation, not a finding against the claim. Prod 2623."
+    date_a: "2018-02-22"
+    date_b: "2018-03-23"
