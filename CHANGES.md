@@ -2,6 +2,15 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-17: The summary of another article is no longer read as the start of a page
+
+- **State found.** A news site lists other articles under each article, each as a card with a headline and a summary. On the old pages of publicsenat.fr the local extractor put the summary of such a card before the article's own text. The card is the article of the day the page was read, so the fact extractor dated news of 2026 at the page's date: a sentence of David Lisnard about the 2027 primary was stored at 10 June 2021 and gave a false contradiction with his withdrawal of 2022. 327 of the 766 stored pages of the site held such a lead, and 20 facts came from one.
+- **Why the earlier trim missed it.** `stripLeadBeforeTitle` (2026-10-27) cuts what comes before the page's title in the text. These pages do not repeat their title in the text, so nothing was cut.
+- **What.** `extractor.stripDisplacedLead` compares the order of the sentences in the extracted text with their order in the page. When the first sentences come after the rest in the page, they are dropped. The article's own lead comes before its body in the page and stays. The cut needs three sentences of the rest before the lead, and it never drops more than 2 500 bytes.
+- **Repair.** `dm documents displaced-lead --host <host>` reads each stored page of a site again, lists the pages that hold such a lead and the facts whose quote is only in it, and with `--apply` removes the lead from the stored text. The facts are deleted with `dm facts delete --ids`.
+- **Judge rule.** A pledge of effort (« je ferai tout pour qu'il y ait un bulletin à mon nom ») and a status (« oui, je suis toujours candidat ») are not a pledge to stay a candidate: a withdrawal the person explains by a threshold they had set breaks neither (`date_only_no_commitment`). Goldens on the seats, verifier on Opus: `FP_2630`, `FP_2632`, `FP_2617` and `FP_2623` pass; three other cases failed on a reading the verifier can defend and were dropped.
+- **Lesson.** A trim that depends on one mark in the text (the title) fails silently when the mark is absent. The page itself says where each sentence sits: compare with the page.
+
 ## 2026-12-16: A foreign party is no longer a tracked entity
 
 - **State found.** 56 foreign parties (AfD, Labour Party, Parti libéral du Québec) were tracked entities with 720 facts. About 4 more entered each month. The owner chose to remove them: the site follows French politics, and a foreign leader is tracked in person.

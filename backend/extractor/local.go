@@ -105,9 +105,11 @@ func (e *localExtractor) fetchAndExtract(ctx context.Context, url string, parsed
 		finalURL = page.URL
 	}
 	out := &ExtractedContent{
-		URL:     finalURL,
-		Title:   result.Metadata.Title,
-		Content: stripTrailingSidebarSections(stripLeadBeforeTitle(content, result.Metadata.Title)), // the ticker above the title, the sidebar below the body
+		URL:   finalURL,
+		Title: result.Metadata.Title,
+		// The ticker above the title, the summary of another article put
+		// before the body, the sidebar below the body.
+		Content: stripTrailingSidebarSections(stripDisplacedLead(stripLeadBeforeTitle(content, result.Metadata.Title), body)),
 	}
 	// A page's date before the web is a placeholder (facebook video pages
 	// carry 2001-01-01), not a publication date; a date in a link is the
