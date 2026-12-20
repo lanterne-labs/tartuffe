@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-20: The audit covers the whole system; the API's stance counts are over the candidates
+
+- **The audit skill.** An audit now starts with five sections before the reviews: what changed against the days before, the errors of every service, the extraction, the outside services, the X bot. Three scripts are new. `trends.sql` compares, per day, the window with the 14 days before it in the application database. `metrics_compare.sh` compares the monitoring's metrics over the window with the period before it. `service_errors.sh` groups the warnings and errors of any service of the host. On their first run they showed that the Twitter reader had closed for good on 2026-12-19, that the detection had judged 370 000 pairs in four days and brought every seat to its weekly limit, and the two problems below.
+- **The API's stance invariants.** The two counts (facts without a stance, routings pending) were over every person. Since 2026-11-01 only the candidates' facts get a stance, so the first count reported 97 000 facts as a violation every minute, and the second asked the database for more shared memory than it has and failed every minute. Both now count the candidates' facts: 139 on 2026-12-20, in under a second.
+- **Goldens.** One case added (`FP_2673`, a hedged « a priori » is no pledge), run on the seats. Seven more cases and one clause could not be run, because every seat reached its limit during the audit; they wait in the issue tracker.
+
 ## 2026-12-17: The summary of another article is no longer read as the start of a page
 
 - **State found.** A news site lists other articles under each article, each as a card with a headline and a summary. On the old pages of publicsenat.fr the local extractor put the summary of such a card before the article's own text. The card is the article of the day the page was read, so the fact extractor dated news of 2026 at the page's date: a sentence of David Lisnard about the 2027 primary was stored at 10 June 2021 and gave a false contradiction with his withdrawal of 2022. 327 of the 766 stored pages of the site held such a lead, and 20 facts came from one.
