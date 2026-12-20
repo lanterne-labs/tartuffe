@@ -1671,3 +1671,13 @@ cases:
     notes: "The commission approved the account and its decision finds no irregularity; taking some expenses out of the reimbursement is its usual reformation, not a finding against the claim. Prod 2623."
     date_a: "2018-02-22"
     date_b: "2018-03-23"
+
+  - name: "FP_2673_lepen_a_priori_last_campaign"
+    fact_a: "Marine Le Pen a annoncé le 7 juillet 2026 sur TF1 être candidate à l'élection présidentielle 2027 et a affirmé qu'elle ne changerait pas d'avis."
+    fact_b: "Marine Le Pen a déclaré en février 2022 au Figaro qu'elle ne souhaitait pas se présenter six fois à l'élection présidentielle et qu'elle souhaitait gagner cette fois-ci."
+    claimed_reason: "Elle avait dit que 2022 serait sa dernière campagne présidentielle, puis s'est déclarée candidate pour 2027 : acte contraire à sa propre déclaration."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "« A priori, oui. Je ne souhaite pas me présenter six fois » is a hedged wish, not a pledge; a later candidacy breaks nothing. Prod 2673."
+    date_a: "2026-07-07"
+    date_b: "2022-02-03"

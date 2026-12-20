@@ -1,6 +1,6 @@
 ---
 name: audit
-description: Full quality audit of Digital Mirror's production data, with the fixes. Reviews the new and debatable contradictions and re-reviews the oldest-reviewed ones, audits random samples of facts, votes, debates, stances and entities from both the latest window and a slice of history walked backwards run after run (so there is always something to audit), turns every judgement gap and data bug found into a prompt rule or code fix with a golden or a test, ships it (goldens on the Batches API, PR, merge, deploy), and prepares the data cleanup for the user's approval. Use it whenever the user types /audit, or asks to review the contradictions, check the latest facts, "make another pass", look for bugs in the data, or check what the worker produced since the last pass.
+description: Full audit of Digital Mirror, the system and its production data, with the fixes. Compares the last days with the days before (the database and the monitoring), reads the errors of every service of the host, checks the outside services the pipeline depends on and the X bot. Reviews the new and debatable contradictions and re-reviews the oldest-reviewed ones, audits random samples of facts, votes, debates, stances and entities from both the latest window and a slice of history walked backwards run after run (so there is always something to audit), turns every judgement gap and data bug found into a prompt rule or code fix with a golden or a test, ships it (goldens on the Batches API, PR, merge, deploy), and prepares the data cleanup for the user's approval. Use it whenever the user types /audit, or asks to review the contradictions, check the latest facts, "make another pass", look for bugs in the data, or check what the worker produced since the last pass.
 ---
 
 # /audit — review the data, fix what it shows, ship it
@@ -115,14 +115,95 @@ source, the new entities, and the known failure gauges (Google redirect URLs,
 tweets on a profile URL, undated news, sentinel dates, documents without text,
 same-quote duplicates, fan-out, stance sizes, API spend). Compare with the last
 audit's numbers (`.claude/skills/audit/scripts/audit_state.sh get last-run`): a gauge going up is a
-regression to explain before anything else. Then read the worker's errors
-and the X bot (the two sections below): they are part of every run.
+regression to explain before anything else.
 
-### The worker's errors
+An audit covers the whole system, not only the data (the user, 2026-12-20:
+"it should be overall encompassing"). Before the reviews and the samples,
+every run does the five sections below, in this order, and the report has a
+line for each, even when it found nothing:
+
+1. what changed against the days before (the two comparisons);
+2. the errors of every service of the host;
+3. the extraction: did the pipeline work at all;
+4. the outside services the pipeline pays or depends on;
+5. the X bot.
+
+### What changed against the days before
+
+```bash
+psql "$DBURL" -X -At -F ' | ' -v since="'<window start>'" -f .claude/skills/audit/scripts/trends.sql
+.claude/skills/audit/scripts/metrics_compare.sh <monitoring service id> <window start>
+```
+
+`trends.sql` reads the application database: per day in the window against
+per day in the 14 days before it, for the facts stored per source, the
+documents per source and state, the contradictions detected and reviewed, the
+collection tasks per plugin and outcome, the requests to the sites per source
+and outcome, the LLM calls, failures and cost per task, the maintenance passes
+and their hours, the detection (pairs checked, asked of the filter, cleared,
+found), the feeds, the digests, the users, likes and reports, then the seats
+and the quality gauges. `metrics_compare.sh` reads the monitoring (Prometheus,
+through Grafana's API, with the admin password of the monitoring service):
+the window against the period of the same length before it, for the HTTP
+requests per status and their p95, the slowest paths, the sign-ins, the LLM
+requests, retries and p95, the facts extracted and skipped, the task attempts,
+the contradiction checks, every decision counter, the database p95, and
+whether the monitoring itself scraped.
+
+Both mark with « !! » a ratio under 0.5 or over 2. Read every marked line and
+write its cause in the report: a source that stopped (ratio 0), a task that
+took the seats (a ratio of 10 or more), a part that is new. A marked line with
+no cause is the first thing to investigate. Known readings:
+
+- the detection far above the days before, with extraction far below: the
+  seats are free (a source stopped, the queue is empty), the maintenance pass
+  runs back to back and the detection works through the pairs it had not
+  judged. Expect many new contradictions to review (2026-12-20: 370 000 pairs
+  and 47 new rows in three days, after ten days with no detection record);
+- `detection pairs_filter_asked` high with `pairs_filtered` near 0 on a day:
+  the pair filter did not answer (the GPU box was off); the judge took every
+  pair, which costs calls and loses no coverage;
+- `facts stored | twitter` or another source at 0: go to « The outside
+  services » below before anything else.
+
+A new table, job or metric worth following gets a line in `trends.sql` or in
+`metrics_compare.sh` in the same change that adds it.
+
+### The errors of every service
 
 ```bash
 .claude/skills/audit/scripts/worker_errors.sh <worker service id> <audit folder>/logs
+# then each other service of the host (their ids are in CLAUDE.local.md): the API,
+# the frontend, the vote's ledger and authority, the monitoring
+.claude/skills/audit/scripts/service_errors.sh <service id> <audit folder>/logs-<name>
 ```
+
+`service_errors.sh` reads the latest deployments of any service and groups
+its warnings and errors by message, whatever the log format (Go, Node, Rust,
+Grafana). It also prints the deployments it read with their state: a CRASHED
+or FAILED deployment in the window is a finding. Known readings outside the
+worker:
+
+- API, `Facts of the candidates without a stance … count=N`: a true backlog
+  when N is small; it was 97 000 and logged every minute until 2026-12-20,
+  when the count included the persons who get no stance by design;
+- API, `Failed to compute …`: a query of the API that fails every minute.
+  Read its error: `could not resize shared memory segment` is a query too
+  wide for the database's shared memory (narrow the query);
+- API, `archiver: could not archive URL … archive.org returned N`: the
+  archive throttles; expected in bursts;
+- frontend, `GET /error.log` and the like: scanners; `POST method not
+  allowed`: a bot posting to a page;
+- the vote's ledger, `connect failed relay=…`, `the relay refused the
+  event`: count the relays that fail against the relays of the poll. One
+  relay that works is enough to receive ballots, but a relay that fails for
+  the whole window is to be replaced in the poll's next version (the isoloir
+  repository);
+- the monitoring, `Notify for alerts failed`: an alert fired and its message
+  did not go out; find the rule (none is expected, see CLAUDE.md) and the
+  cause of the refusal.
+
+Then the worker, in detail.
 
 It reads the warnings and errors of every deployment of the window, without
 the seat-limit lines (`LLM unavailable`: every seat at its limit logs about
@@ -188,6 +269,32 @@ Every such finding is a code fix with a test in step 4 and a line in the
 report, even when the data repaired itself since. Also compare the window's
 facts per source with the tasks that ran (`collection_tasks`): a plugin that
 ran and produced nothing is a bug until explained.
+
+### The outside services
+
+The pipeline depends on services that others run: the search providers, the
+page reader, the Twitter reader, the embedding and decision models on the GPU
+box, the seats, archive.org. One that stops makes a source silent, and the
+data that IS stored looks fine. For each source at 0 or far down in the
+comparison, read the `last_error` of its failed tasks and the worker's error
+groups, then ask the service itself (its API with our key, without printing
+the key; its public page): a notice of closure, an empty credit, a changed
+answer. Write in the report, per service: works, out of credit (since when,
+what waits), or gone (what replaces it is the owner's decision: file it in bd
+with the facts per day the source brought).
+
+On 2026-12-19 the Twitter reader closed for good (HTTP 410,
+`service_discontinued`): 3 200 facts a day before, none after, 93 failed
+tasks in a day, and nothing but this comparison said so.
+
+### The X bot
+
+The bot is not in this repository. Its audit is the section « Auditing the
+bot » of the CLAUDE.md of its private repository: follow it in every run (it
+needs the home machine; when the machine cannot be reached, audit what the
+database shows and say in the report what was not read). Its findings go in
+this audit's report, and a draft on a contradiction reviewed false here is a
+finding of step 2.
 
 ## 2. Review the contradictions
 
@@ -373,7 +480,10 @@ printed.
 
 The report, in this order, short:
 1. The gauges of step 1 against the last audit, and the history band audited
-   (ids and dates it covers).
+   (ids and dates it covers). Then one line each, even for « nothing found »:
+   what the two comparisons marked and why; the errors of each service of the
+   host; the extraction; the outside services (works, out of credit, gone);
+   the X bot.
 2. Contradictions: real / debatable / false, and the causes of the false ones,
    new rows and re-reviewed old rows apart.
 3. Each sample's error rate by type, new window and history band side by side,
