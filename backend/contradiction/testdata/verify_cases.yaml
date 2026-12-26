@@ -1711,3 +1711,13 @@ cases:
     notes: "62 years and nine months is the age in force in 2026: one outlet writes it exactly, the other rounds it to 62. One programme (keep the age as it is), no quote of a change. Prod 2708."
     date_a: "2026-09-19"
     date_b: "2026-12-15"
+
+  - name: "FP_2723_philippe_plays_fully_then_will_judge_in_february"
+    fact_a: "Edouard Philippe a déclaré le 3 décembre 2026 considérer que la campagne présidentielle est pleinement lancée et qu'il va pleinement la jouer, excluant de se retirer de la course."
+    fact_b: "Édouard Philippe a indiqué qu'il jugera fin février ou début mars s'il reste candidat à la présidentielle de 2027."
+    claimed_reason: "Il excluait de se retirer de la course le 3 décembre, mais laisse désormais ouverte la question de son maintien comme candidat."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "« Je vais pleinement la jouer » states what he does now (the outlet adds « exclut de quitter la course »); he pledged no result. Saying three weeks later that he will judge at the end of February whether he stays breaks nothing: he is still a candidate. Prod 2723."
+    date_a: "2026-12-03"
+    date_b: "2026-12-24"
