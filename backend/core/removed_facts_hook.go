@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 
 	"digital-mirror/backend/util"
@@ -29,16 +30,22 @@ func UseRemovedFacts(f RemovedFacts) {
 }
 
 // wasRemoved asks the memory of the removed facts. A failed lookup lets the
-// fact in: a fact back is repaired by the next audit, a fact lost is not.
-func wasRemoved(ctx context.Context, input StoreFactInput) bool {
+// fact in: a fact back is repaired by the next audit, a fact lost is not. A
+// lookup cut by the end of ctx (a deploy stops the worker) is an error
+// instead: nothing is lost, the document stays unfinished and the next run
+// asks again.
+func wasRemoved(ctx context.Context, input StoreFactInput) (bool, error) {
 	f := removedFacts.Load()
 	if f == nil {
-		return false
+		return false, nil
 	}
 	removed, err := (*f)(ctx, input.SourceURL, input.NormalizedFactText, input.OriginalQuote)
+	if err != nil && ctx.Err() != nil {
+		return false, fmt.Errorf("the run stopped before the removed facts were looked up: %w", err)
+	}
 	if err != nil {
 		log.Warn().Err(err).Str("source_url", input.SourceURL).Msg("Removed facts could not be looked up; the fact is stored")
-		return false
+		return false, nil
 	}
 	if removed {
 		log.Info().
@@ -47,5 +54,5 @@ func wasRemoved(ctx context.Context, input StoreFactInput) bool {
 			Str("fact_text", util.TruncateString(input.NormalizedFactText, 100)).
 			Msg("Skipping fact: a person removed it from this source")
 	}
-	return removed
+	return removed, nil
 }

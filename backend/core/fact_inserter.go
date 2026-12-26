@@ -323,7 +323,11 @@ func (fi *FactInserter) insertOne(ctx context.Context, i, n int, fact StoreFactI
 			Msg("Skipping fact: no date (neither the statement's nor its source's)")
 		return factOutcome{skipped: true}, nil
 	}
-	if wasRemoved(ctx, fact) {
+	removed, err := wasRemoved(ctx, fact)
+	if err != nil {
+		return factOutcome{}, fmt.Errorf("failed to insert fact %d/%d: %w", i+1, n, err)
+	}
+	if removed {
 		return factOutcome{skipped: true}, nil
 	}
 	factID, personID, err := fi.insertSingleFact(ctx, fact)
