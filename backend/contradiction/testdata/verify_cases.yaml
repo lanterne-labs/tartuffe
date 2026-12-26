@@ -1681,3 +1681,43 @@ cases:
     notes: "« A priori, oui. Je ne souhaite pas me présenter six fois » is a hedged wish, not a pledge; a later candidacy breaks nothing. Prod 2673."
     date_a: "2026-07-07"
     date_b: "2022-02-03"
+
+  - name: "FP_2709_dupont_aignan_question_then_referendum"
+    fact_a: "Nicolas Dupont-Aignan a affirmé le 3 décembre 2018 que Macron doit soit changer de politique économique et sociale, soit retrouver une légitimité populaire par la dissolution ou la démission."
+    fact_b: "Nicolas Dupont-Aignan affirme défendre depuis le début un référendum sur la politique d'Emmanuel Macron comme sortie de crise, plutôt qu'une dissolution de l'Assemblée nationale ou un départ du président."
+    claimed_reason: "Il affirme avoir défendu depuis le début un référendum plutôt qu'une dissolution ou un départ, alors qu'il avait demandé la dissolution ou la démission comme alternative au changement de politique."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "The 2018 tweet ends with a question mark (« dissolution ou démission ? »): he puts two ways out to the president, he demands neither. Preferring the referendum denies nothing. Prod 2709."
+    date_a: "2018-12-03"
+    date_b: "2019-01-04"
+
+  - name: "FP_2719_bertrand_reason_from_outside_the_pair"
+    fact_a: "Xavier Bertrand a promis d'être « disponible » pour tenter de faire gagner la droite en 2022."
+    fact_b: "Xavier Bertrand a affirmé sur Europe 1 que la primaire de la droite n'était \"pas son affaire\" et qu'il n'y participerait \"en aucun cas\"."
+    claimed_reason: "Il avait juré de ne « en aucun cas » participer à la primaire, puis, selon A, il a été éliminé de cette même primaire LR, donc il y a participé, ce qui rompt son engagement."
+    expect: drop
+    bucket: different_subjects
+    notes: "Statement A says nothing of a primary he took part in: the reason uses an event neither statement holds. The real pair (his refusal against his candidacy at the congress) is another row, 2722. Prod 2719."
+    date_a: "2021-12-02"
+    date_b: "2021-08-23"
+
+  - name: "FP_2708_dupont_aignan_62_and_nine_months_rounded"
+    fact_a: "Nicolas Dupont-Aignan a proposé de repousser l'âge de départ à la retraite à 62 ans et neuf mois."
+    fact_b: "Nicolas Dupont-Aignan a indiqué ne pas souhaiter changer l'âge de départ à la retraite de 62 ans."
+    claimed_reason: "Il propose de repousser l'âge de départ puis dit ne pas vouloir le changer, à trois mois d'intervalle : contradiction directe."
+    expect: drop
+    bucket: third_party_narrative
+    notes: "62 years and nine months is the age in force in 2026: one outlet writes it exactly, the other rounds it to 62. One programme (keep the age as it is), no quote of a change. Prod 2708."
+    date_a: "2026-09-19"
+    date_b: "2026-12-15"
+
+  - name: "FP_2723_philippe_plays_fully_then_will_judge_in_february"
+    fact_a: "Edouard Philippe a déclaré le 3 décembre 2026 considérer que la campagne présidentielle est pleinement lancée et qu'il va pleinement la jouer, excluant de se retirer de la course."
+    fact_b: "Édouard Philippe a indiqué qu'il jugera fin février ou début mars s'il reste candidat à la présidentielle de 2027."
+    claimed_reason: "Il excluait de se retirer de la course le 3 décembre, mais laisse désormais ouverte la question de son maintien comme candidat."
+    expect: drop
+    bucket: date_only_no_commitment
+    notes: "« Je vais pleinement la jouer » states what he does now (the outlet adds « exclut de quitter la course »); he pledged no result. Saying three weeks later that he will judge at the end of February whether he stays breaks nothing: he is still a candidate. Prod 2723."
+    date_a: "2026-12-03"
+    date_b: "2026-12-24"
