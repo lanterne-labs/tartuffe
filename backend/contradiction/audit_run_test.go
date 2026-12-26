@@ -203,7 +203,8 @@ func TestRunAudit_RemoveNotCountedWhenConfirmUnavailable(t *testing.T) {
 	// remove; the order-swapped confirming pass gets a 402.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if strings.Index(string(body), "62 ans") > strings.Index(string(body), "64 ans") {
+		// The fixture's own facts, not a bare "62 ans": the rulebook in the prompt has examples with ages too.
+		if strings.Index(string(body), "veut la retraite à 62 ans") > strings.Index(string(body), "vote la retraite à 64 ans") {
 			w.WriteHeader(http.StatusPaymentRequired)
 			_, _ = w.Write([]byte(`{"error":{"message":"Insufficient credits"}}`))
 			return
