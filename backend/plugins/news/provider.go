@@ -615,6 +615,7 @@ func (p *Provider) extractAndInsertFromArticles(
 	var docs []core.SourceDocument
 	var nothingToExtract []string
 	var unread []core.SourceDocument // the pages the fallback reader refused for its credit
+	var use readerUse
 	for i, article := range articlesToProcess {
 		content := extractedContents[i]
 		if final, ok := redirected[i]; ok {
@@ -629,6 +630,7 @@ func (p *Provider) extractAndInsertFromArticles(
 			if errors.Is(extractErr, extractor.ErrQuota) {
 				// The reader that could read it is out of credit: the page
 				// waits, and a later run reads it (unread.go).
+				use.refused++
 				unread = append(unread, core.SourceDocument{
 					SourceType:  "news",
 					URL:         article.Link,
@@ -646,6 +648,9 @@ func (p *Provider) extractAndInsertFromArticles(
 		}
 		if content == nil {
 			content = &extractor.ExtractedContent{}
+		}
+		if content.Paid {
+			use.read++
 		}
 		docs = append(docs, core.SourceDocument{
 			SourceType:  "news",
@@ -692,6 +697,7 @@ func (p *Provider) extractAndInsertFromArticles(
 	if err := p.keepUnread(ctx, target, unread); err != nil {
 		return err
 	}
+	p.recordReader(ctx, use)
 	result.fetched = true
 
 	return p.extractStoredDocuments(ctx, target, affiliatedParties, opts, result)

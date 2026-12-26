@@ -127,7 +127,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 			return "", err
 		}
 		return reserve.Attention(ctx, waiting)
-	}, news.UnreadLine(storer))
+	}, news.UnreadLine(storer, time.Now))
 	runner := worker.PluginRunner{Deps: d, Gate: func(ctx context.Context, task storage.CollectionTask) error {
 		if task.Plugin == twitterPlugin && worker.Backfill(task) {
 			return reserve.Backfill(ctx)

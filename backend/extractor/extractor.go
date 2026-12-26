@@ -15,6 +15,9 @@ type ExtractedContent struct {
 	Content string `json:"content"`
 	// RawHTML is the raw HTML source, optional, might be useful for debugging.
 	RawHTML string `json:"raw_html,omitempty"` // Optional raw HTML
+	// Paid says that the paid reader (WebcrawlerAPI) read the page: its
+	// account has credit.
+	Paid bool `json:"-"`
 	// Add other metadata fields as needed from the scraper (e.g., Author)
 }
 

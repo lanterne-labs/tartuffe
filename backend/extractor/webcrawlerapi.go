@@ -130,6 +130,7 @@ func (e *WebcrawlerAPIExtractor) ExtractContent(url string) (*ExtractedContent, 
 		Title:         result.PageTitle,
 		DatePublished: nil, // WebcrawlerAPI doesn't provide publication date
 		Content:       cleaned,
+		Paid:          true,
 	}
 
 	log.Debug().Str("url", url).Str("title", extracted.Title).Msg("Successfully extracted content via WebcrawlerAPI")

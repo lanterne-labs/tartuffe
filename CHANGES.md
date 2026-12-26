@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-26: The digest tells a page reader out of credit from one that reads again
+
+- **State found.** The paid page reader had no credit since 10 December and 2,867 news pages waited. The digest's line (2026-12-15) knew only how many pages wait: under 50 it said nothing of a reader without credit, and once credit is added it would go on asking for it until the backlog is under 50, at 20 pages a run.
+- **What.** Each run that used the paid reader records how it ended (`job_metrics`, job `page_reader`, `backend/plugins/news/reader_credit.go`). The digest says « lecteur de pages sans crédit : N page(s) de presse attendent » while the reader's last answer is a refusal, from the first page. When 50 pages or more wait and the reader read none for 24 h, without a refusal, it says « N pages de presse attendent d'être lues ». Once the reader reads again it says nothing. A page the local fetch reads does not count as credit (`ExtractedContent.Paid`).
+- **Lesson.** A count of what waits does not say why it waits, nor that the cause is gone. Record the answer of the service and read that.
+
 ## 2026-12-20: The audit covers the whole system; the API's stance counts are over the candidates
 
 - **The audit skill.** An audit now starts with five sections before the reviews: what changed against the days before, the errors of every service, the extraction, the outside services, the X bot. Three scripts are new. `trends.sql` compares, per day, the window with the 14 days before it in the application database. `metrics_compare.sh` compares the monitoring's metrics over the window with the period before it. `service_errors.sh` groups the warnings and errors of any service of the host. On their first run they showed that the Twitter reader had closed for good on 2026-12-19, that the detection had judged 370 000 pairs in four days and brought every seat to its weekly limit, and the two problems below.
