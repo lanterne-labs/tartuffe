@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-27: The Telegram bot token no longer reaches the logs
+
+- **State found.** The Telegram API takes the bot token in the path of the URL, and `net/http` quotes the whole URL in a transport error. When a send failed on the network, the digest and the worker logged that error, with the token and the message.
+- **What.** `TelegramNotifier.Send` drops the URL from the error and keeps its cause (`withoutURL`, `backend/alerting/telegram.go`). The same holds when the URL cannot be built, for example with a line break at the end of the token.
+- **Lesson.** The redaction of the search keys (`search.redactSecrets`) knows query parameters only. A secret in the path needs the URL dropped.
+
 ## 2026-12-20: The audit covers the whole system; the API's stance counts are over the candidates
 
 - **The audit skill.** An audit now starts with five sections before the reviews: what changed against the days before, the errors of every service, the extraction, the outside services, the X bot. Three scripts are new. `trends.sql` compares, per day, the window with the 14 days before it in the application database. `metrics_compare.sh` compares the monitoring's metrics over the window with the period before it. `service_errors.sh` groups the warnings and errors of any service of the host. On their first run they showed that the Twitter reader had closed for good on 2026-12-19, that the detection had judged 370 000 pairs in four days and brought every seat to its weekly limit, and the two problems below.
