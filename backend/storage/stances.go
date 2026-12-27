@@ -736,13 +736,26 @@ func (s *PostgresStorer) FindTopStancesForPerson(ctx context.Context, personID i
 // orphan list comes back empty, the person is "skipped", but they still
 // show up next iteration).
 func (s *PostgresStorer) ListPersonsWithOrphanFacts(ctx context.Context) ([]core.PersonRecord, error) {
+	return s.personsWithOrphanFacts(ctx, "TRUE")
+}
+
+// ListCandidatesWithOrphanFacts is ListPersonsWithOrphanFacts over the
+// candidates: the other persons' facts get no stance.
+func (s *PostgresStorer) ListCandidatesWithOrphanFacts(ctx context.Context) ([]core.PersonRecord, error) {
+	return s.personsWithOrphanFacts(ctx, CandidateSQL)
+}
+
+// personsWithOrphanFacts lists the persons under where, a predicate over the
+// persons table aliased p.
+func (s *PostgresStorer) personsWithOrphanFacts(ctx context.Context, where string) ([]core.PersonRecord, error) {
 	return s.queryPersonRecords(ctx, `
 		SELECT DISTINCT p.id, p.name, COALESCE(p.entity_type, 'person')
 		FROM persons p
 		JOIN fact_mentions fm ON fm.person_id = p.id
 		JOIN fact_sources fs ON fs.id = fm.fact_source_id
 		JOIN facts f ON f.id = fs.fact_id
-		WHERE f.embedding IS NOT NULL
+		WHERE `+where+`
+		AND f.embedding IS NOT NULL
 		AND NOT EXISTS (
 		    SELECT 1 FROM stance_document_facts sdf
 		    JOIN stance_documents sd ON sd.id = sdf.stance_document_id

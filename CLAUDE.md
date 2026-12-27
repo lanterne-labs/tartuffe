@@ -225,6 +225,8 @@ LLM_PROFILE=local                # local (default), claude-team or local-extract
                                  # Claude API (ANTHROPIC_API_KEY) serves, capped per UTC day.
                                  # local-extract: claude-team, with the extraction of the facts and their check
                                  # against the quotes on the GPU box (never on Claude: a box that is away makes the documents wait)
+                                 # While Claude is unavailable the facts are stored without a stance and the tasks go on; the
+                                 # maintenance pass groups them and gives them their stance once Claude is back.
 LLM_LOCAL_CONTEXT_TOKENS=14000   # the usable tokens of one slot of the local server, prompt and answer (default 14000). The
                                  # extraction rules take about 10,000 tokens: under about 18,000 a page is cut into pieces of 512
                                  # characters. 32000 (a slot of 32k) gives the pieces of 16,000 characters that Claude gets.

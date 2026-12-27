@@ -278,3 +278,49 @@ func TestWorkerFeedHoldsBackfillsBack(t *testing.T) {
 		t.Errorf("after the feed: the backfill task is %q, want done", got[1])
 	}
 }
+
+// outIdle is a feed and a maintenance that are always due and always meet an
+// unavailable LLM.
+type outIdle struct {
+	idleCalls, besideCalls atomic.Int32
+	retryAt                time.Time
+}
+
+func (i *outIdle) err() error {
+	return &llm.UnavailableError{Endpoint: llm.EndpointClaudeTeam, RetryAt: i.retryAt, Err: llm.ErrUnavailable}
+}
+func (i *outIdle) Idle(context.Context) error               { i.idleCalls.Add(1); return i.err() }
+func (i *outIdle) Beside(context.Context) error             { i.besideCalls.Add(1); return i.err() }
+func (i *outIdle) Urgent(context.Context) (bool, error)     { return true, nil }
+func (i *outIdle) MinPriority(context.Context) (int, error) { return 50, nil }
+func (i *outIdle) FactsAdded(int)                           {}
+
+// TestWorkerExtractionApart: while the LLM of the feed and the maintenance is
+// at its limit, the tasks go on when the extraction has its own endpoint, the
+// lower priorities too, and the two are not tried again before the reset. On
+// one endpoint for all, the tasks wait.
+func TestWorkerExtractionApart(t *testing.T) {
+	for _, apart := range []bool{true, false} {
+		tasks := &memTasks{finished: map[int64]string{}}
+		for id := int64(1); id <= 5; id++ {
+			tasks.pending = append(tasks.pending, storage.CollectionTask{ID: id, Plugin: "news", PersonName: "p"})
+		}
+		idle := &outIdle{retryAt: time.Now().Add(2 * time.Hour)}
+		opts := DefaultOptions
+		opts.Poll = 10 * time.Millisecond
+		opts.ExtractionApart = func() bool { return apart }
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_ = Run(ctx, tasks, &laneRunner{}, idle, opts)
+		cancel()
+		want := 0
+		if apart {
+			want = 5
+		}
+		if got := len(tasks.finished); got != want {
+			t.Errorf("apart %v: %d tasks done, want %d", apart, got, want)
+		}
+		if apart && (idle.idleCalls.Load() != 1 || idle.besideCalls.Load() != 1) {
+			t.Errorf("the maintenance was tried %d times and the feed %d, want once each before the reset", idle.idleCalls.Load(), idle.besideCalls.Load())
+		}
+	}
+}

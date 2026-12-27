@@ -610,6 +610,15 @@ func (r *Routing) UsesLocal() bool {
 // ActiveRoutingUsesLocal reports UsesLocal of the routing of the process.
 func ActiveRoutingUsesLocal() bool { return activeRouting().UsesLocal() }
 
+// ExtractionApart reports whether the extraction of the documents runs on
+// another endpoint than the tasks that place a fact (the profile
+// local-extract): the extraction can then go on while the endpoint of those
+// tasks is unavailable.
+func ExtractionApart() bool {
+	r := activeRouting()
+	return r != nil && r.Route(TaskExtract).Endpoint != r.Route(TaskStanceAssign).Endpoint
+}
+
 // SetRouting makes r the routing of every Client.Chat call of the process
 // until restore is called. The process start installs the routing of
 // LLM_PROFILE (InstallProfileFromEnv); the goldens install their own.

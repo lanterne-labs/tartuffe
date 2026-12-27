@@ -225,6 +225,9 @@ func TestLocalExtractProfile(t *testing.T) {
 	if !r.UsesLocal() {
 		t.Error("the box must be probed: it serves the extraction")
 	}
+	if !ExtractionApart() {
+		t.Error("the extraction runs apart from the stances")
+	}
 	if got := ContextTokens(TaskExtract); got != 32000 {
 		t.Errorf("extraction context = %d, want the local 32000", got)
 	}

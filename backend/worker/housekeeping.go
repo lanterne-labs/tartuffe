@@ -50,6 +50,9 @@ const (
 	// foldBudget caps the grouping gate calls of the fold sweep of a pass
 	// (two calls per pair at most, both orders).
 	foldBudget = 2000
+	// assignBudget caps how many facts stored without a stance (the LLM was
+	// unavailable) a pass routes; the others wait for the next one.
+	assignBudget = 2000
 	// detectBudget caps how many pairs a pass judges (one LLM call each, about
 	// 4 s): a pass that judges every person (the first one, a rulebook change)
 	// is cut into passes of about 2 h, so the feed and the tasks run between
@@ -586,6 +589,12 @@ func (h *Housekeeping) maintenance(ctx context.Context, since time.Time) (err er
 	}
 	_, err = core.RunFoldSweep(ctx, storer, judge, core.DefaultFoldOptions, foldBudget)
 	if err := step("fold", err); err != nil {
+		return err
+	}
+	// 2c. The facts stored while the LLM was unavailable get their stance,
+	// after the fold: a restatement takes the stance slot of its group.
+	_, err = core.RunStanceAssignSweep(ctx, storer, sm, assignBudget)
+	if err := step("stance assignment", err); err != nil {
 		return err
 	}
 	// 3. Detection across stances. A NO verdict is final only under the

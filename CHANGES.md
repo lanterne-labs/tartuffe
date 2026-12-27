@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-27: On local-extract, facts are stored while Claude is unavailable
+
+- **Why.** A new fact of a candidate needs Claude for its grouping and its stance. While the seats were at their limit the fact was rolled back, its document extracted again later, and the worker claimed no task until the reset, although the GPU box could extract.
+- **What.** When the extraction has its own endpoint (`llm.ExtractionApart`, the profile `local-extract`), such a fact is stored without a stance (`waitsForStance`), and the tasks go on, the backfills too; only the feed and the maintenance pass wait for the reset. The pass then groups the waiting facts (the fold) and routes them (`RunStanceAssignSweep`, 2,000 facts a pass). The other profiles keep their behaviour.
+- **To know.** `facts_without_stance_total` is above 0 during such an outage; it must come back to 0 after the next passes. The feed (votes, transcripts) still waits for Claude.
+
 ## 2026-12-27: The extraction can run on the GPU box while Claude serves the rest
 
 - **State found.** A profile sent every LLM task to the GPU box or every one to Claude, so no fact came in while the seats were at their limit. And the local extraction no longer worked as meant: its rules had outgrown the 14,000 tokens of a local call, so every page was cut into pieces of 512 characters (a page of 6,000 characters: 13 calls).

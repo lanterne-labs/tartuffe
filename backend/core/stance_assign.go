@@ -124,3 +124,56 @@ func AssignOrphansForPerson(
 
 	return ps, nil
 }
+
+// StanceAssignSweepStorer is the storage view of RunStanceAssignSweep.
+type StanceAssignSweepStorer interface {
+	StanceAssignStorer
+	// ListCandidatesWithOrphanFacts is ListPersonsWithOrphanFacts over the
+	// candidates only.
+	ListCandidatesWithOrphanFacts(ctx context.Context) ([]PersonRecord, error)
+}
+
+// StanceAssignSweepStats counts what a stance assignment sweep did.
+type StanceAssignSweepStats struct {
+	Pending          int // candidates with a fact without a stance
+	Assigned, Failed int64
+}
+
+// RunStanceAssignSweep gives a stance to the facts of the candidates that were
+// stored without one while the LLM was unavailable (see waitsForStance), at
+// most maxFacts of them. The persons run as many at once as the endpoint
+// serves. An unavailable LLM stops the sweep; the facts left keep waiting. The
+// contradictions found are not bundled here: the maintenance pass regroups
+// them.
+func RunStanceAssignSweep(ctx context.Context, storer StanceAssignSweepStorer, sm *StanceManager, maxFacts int64) (StanceAssignSweepStats, error) {
+	var stats StanceAssignSweepStats
+	persons, err := storer.ListCandidatesWithOrphanFacts(ctx)
+	if err != nil {
+		return stats, fmt.Errorf("listing the candidates with a fact without a stance: %w", err)
+	}
+	stats.Pending = len(persons)
+	if len(persons) == 0 {
+		return stats, nil
+	}
+	noRebundle := func(context.Context, PersonRecord) (int64, int64, int64) { return 0, 0, 0 }
+	var assigned, failed atomic.Int64
+	err = llm.ForEach(ctx, persons, func(ctx context.Context, p PersonRecord) error {
+		// The insertion of the person's facts holds the same lock.
+		unlock := subjectLocks.Lock(subjectKey(p.Name))
+		defer unlock()
+		ps, err := AssignOrphansForPerson(ctx, storer, sm, noRebundle, p, false, &maxFacts)
+		assigned.Add(ps.OrphansAssigned)
+		failed.Add(ps.OrphanFailures)
+		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
+			return fmt.Errorf("stance assignment stopped at %s: %w", p.Name, errors.Join(err, ctx.Err()))
+		}
+		if err != nil {
+			log.Warn().Err(err).Str("person", p.Name).Msg("Stance assignment: the person failed (continuing)")
+		}
+		return nil
+	})
+	stats.Assigned, stats.Failed = assigned.Load(), failed.Load()
+	log.Info().Int("persons", stats.Pending).Int64("assigned", stats.Assigned).Int64("failed", stats.Failed).
+		Msg("Stance assignment sweep finished")
+	return stats, err
+}
