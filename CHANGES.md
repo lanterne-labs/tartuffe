@@ -8,6 +8,19 @@ This file tracks high-level changes to the codebase, lessons learned, and mistak
 - **What.** `TelegramNotifier.Send` drops the URL from the error and keeps its cause (`withoutURL`, `backend/alerting/telegram.go`). The same holds when the URL cannot be built, for example with a line break at the end of the token.
 - **Lesson.** The redaction of the search keys (`search.redactSecrets`) knows query parameters only. A secret in the path needs the URL dropped.
 
+## 2026-12-26: The digest tells a page reader out of credit from one that reads again
+
+- **State found.** The paid page reader had no credit since 10 December and 2,867 news pages waited. The digest's line (2026-12-15) knew only how many pages wait: under 50 it said nothing of a reader without credit, and once credit is added it would go on asking for it until the backlog is under 50, at 20 pages a run.
+- **What.** Each run that used the paid reader records how it ended (`job_metrics`, job `page_reader`, `backend/plugins/news/reader_credit.go`). The digest says « lecteur de pages sans crédit : N page(s) de presse attendent » while the reader's last answer is a refusal, from the first page. When 50 pages or more wait and the reader read none for 24 h, without a refusal, it says « N pages de presse attendent d'être lues ». Once the reader reads again it says nothing. A page the local fetch reads does not count as credit (`ExtractedContent.Paid`).
+- **Lesson.** A count of what waits does not say why it waits, nor that the cause is gone. Record the answer of the service and read that.
+
+## 2026-12-26: A stopped run no longer stores a fact without asking whether it was removed
+
+- **State found.** When a deploy stopped the worker, the lookup of the removed facts was cancelled with the run. `wasRemoved` treated that like a failed lookup and let the fact go on to the insert (17 warnings). The database steps that follow use the same cancelled context, so they normally fail too, but nothing guaranteed it.
+- **What.** When the run's context has ended, the failed lookup is now an error and the insert stops. The document stays unfinished and the next run reads it again. Any other failed lookup still lets the fact in, with the warning: a fact back is repaired by the next audit, a fact lost is not.
+- **The gauge of the pending routings.** The audit of 2026-12-26 also listed 228 failures of `stance_routings_pending` for lack of shared memory. The query on main is already the one narrowed on 2026-12-20. On a local copy of the schema with 160 000 made-up facts and 13 MB of shared memory left, the query from before 2026-12-20 fails with the same error (its parallel hash joins need the shared memory), and the one on main runs in 0.6 s without a parallel worker. The query is unchanged; a test on the database now holds what both counts mean.
+- **Lesson.** `service_errors.sh` reads the last six deployments whatever their age, so an audit can list errors a deploy has already fixed. Check the time of the last line before calling one open.
+
 ## 2026-12-20: The audit covers the whole system; the API's stance counts are over the candidates
 
 - **The audit skill.** An audit now starts with five sections before the reviews: what changed against the days before, the errors of every service, the extraction, the outside services, the X bot. Three scripts are new. `trends.sql` compares, per day, the window with the 14 days before it in the application database. `metrics_compare.sh` compares the monitoring's metrics over the window with the period before it. `service_errors.sh` groups the warnings and errors of any service of the host. On their first run they showed that the Twitter reader had closed for good on 2026-12-19, that the detection had judged 370 000 pairs in four days and brought every seat to its weekly limit, and the two problems below.

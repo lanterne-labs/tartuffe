@@ -12,6 +12,7 @@ import (
 	"digital-mirror/backend/core"
 	"digital-mirror/backend/extractor"
 	"digital-mirror/backend/plugins"
+	"digital-mirror/backend/storage"
 	"digital-mirror/backend/webfetch"
 )
 
@@ -33,6 +34,7 @@ type UnreadStore interface {
 	SaveFetchedDocuments(ctx context.Context, docs []core.SourceDocument) (map[string]int64, error)
 	MarkDocumentExtracted(ctx context.Context, id int64, factsCount int) error
 	MarkDocumentUnreadable(ctx context.Context, id int64, readErr error) error
+	RecordJobMetrics(ctx context.Context, metrics []storage.JobMetric) error
 }
 
 // keepUnread stores the pages the reader refused for its credit.
@@ -63,12 +65,15 @@ func (p *Provider) readUnread(ctx context.Context, target plugins.Target, reader
 		return
 	}
 	read := 0
+	var use readerUse
+	defer func() { p.recordReader(ctx, use) }()
 	for _, doc := range docs {
 		if ctx.Err() != nil {
 			return
 		}
 		content, err := reader.ExtractContent(doc.URL)
 		if errors.Is(err, extractor.ErrQuota) {
+			use.refused++
 			log.Warn().Str("target", target.Name).Int("unread", len(docs)).Int("read", read).
 				Msg("news: the page reader is still out of credit; the unread pages wait")
 			return
@@ -84,6 +89,9 @@ func (p *Provider) readUnread(ctx context.Context, target plugins.Target, reader
 		}
 		if content == nil {
 			content = &extractor.ExtractedContent{}
+		}
+		if content.Paid {
+			use.read++
 		}
 		title := content.Title
 		if title == "" {
@@ -124,27 +132,4 @@ func (p *Provider) unreadStore() UnreadStore {
 		return p.Unread
 	}
 	return p.Storer
-}
-
-// UnreadCounter counts the unread pages. *storage.PostgresStorer implements it.
-type UnreadCounter interface {
-	CountUnreadDocuments(ctx context.Context, sourceType string) (int, error)
-}
-
-// unreadWorthALine is how many unread pages the daily digest reports from.
-const unreadWorthALine = 50
-
-// UnreadLine gives the daily digest its line on the unread pages: empty under
-// unreadWorthALine pages.
-func UnreadLine(store UnreadCounter) func(ctx context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		n, err := store.CountUnreadDocuments(ctx, "news")
-		if err != nil {
-			return "", err
-		}
-		if n < unreadWorthALine {
-			return "", nil
-		}
-		return fmt.Sprintf("%d pages de presse attendent le crédit du lecteur de pages", n), nil
-	}
 }
