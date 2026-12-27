@@ -53,7 +53,12 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (string, *ChatRespon
 	if err != nil {
 		return "", nil, fmt.Errorf("marshal chat request: %w", err)
 	}
+	release, err := r.acquireLocal(ctx)
+	if err != nil {
+		return "", nil, err
+	}
 	body, err := c.DoRequest(ctx, c.URL, c.Key, payload)
+	release()
 	if err != nil {
 		return "", nil, err
 	}

@@ -55,8 +55,9 @@ const groundingBatch = 12
 const groundingWindow = 400
 
 // groundingMaxTokens is the reply's room per fact (the reasoning and a
-// rewritten fact).
-const groundingMaxTokens = 220
+// rewritten fact). At 220, Qwen3.8 was cut in the middle of its answer on 8 of
+// the 31 golden cases (2026-12-27); a shorter answer does not use the room.
+const groundingMaxTokens = 500
 
 const groundingPrompt = `You check facts extracted from a source about a political figure, for a political honesty tracker. A fact must not claim what its source does not say: an added condition or reason becomes a false accusation. But a fact must also stand alone, in the third person, and keep the meaning of what was said.
 

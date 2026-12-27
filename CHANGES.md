@@ -2,6 +2,14 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-27: The extraction can run on the GPU box while Claude serves the rest
+
+- **State found.** A profile sent every LLM task to the GPU box or every one to Claude, so no fact came in while the seats were at their limit. And the local extraction no longer worked as meant: its rules had outgrown the 14,000 tokens of a local call, so every page was cut into pieces of 512 characters (a page of 6,000 characters: 13 calls).
+- **What.** The profile `local-extract` is `claude-team` with the tasks `extract` and `ground` on the box. `LLM_LOCAL_CONTEXT_TOKENS` says how much one slot of the box holds, and `LLM_LOCAL_PARALLEL` how many calls it gets at once: the lanes of the worker follow the seats, and calls that queued at the box would reach the 100 s cut of Cloudflare. The grounding check has 500 tokens per fact (220 cut Qwen's answers).
+- **Measure.** `TestExtractionEval` (build tag `llmeval`) runs a model over a file of pages and tweets. 21 texts and 6 batches of tweets, each fact judged against its source without the name of the model: usable facts 98 % for Sonnet 5.5, 94 % for Muse Glimmer 1.5 30B (IQ3_XXS, no thinking, 32k), 90 % for Qwen3.8-27B; serious errors 1, 1 and 11; expected claims found 43 %, 41 % and 35 %. One run each; the judge was a Claude model and agreed with a second one on 82 % of the verdicts.
+- **Pieces, not whole pages.** Muse with a 128k context gave 31 facts for the four longest texts read whole, and 77 in pieces of 16,000 characters: a call gives a short list whatever the length of the text.
+- **Not done.** A new fact of a candidate still needs Claude for its grouping and its stance: while the seats are at their limit its document waits and is extracted again. Muse leaves the statement date out more often than Sonnet (127 of 189 facts, 67 of 203).
+
 ## 2026-12-26: The digest tells a page reader out of credit from one that reads again
 
 - **State found.** The paid page reader had no credit since 10 December and 2,867 news pages waited. The digest's line (2026-12-15) knew only how many pages wait: under 50 it said nothing of a reader without credit, and once credit is added it would go on asking for it until the backlog is under 50, at 20 pages a run.
