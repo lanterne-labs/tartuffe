@@ -49,6 +49,18 @@ import (
 // several calls, each with the replies' room.
 const groundingBatch = 12
 
+// groundingBatchLocal is groundingBatch on the GPU box. Its answers go through
+// Cloudflare, which cuts a call at 100 s: 12 facts with the whole of their
+// room (6,200 tokens at about 60 a second) pass that, 8 end in about 70 s.
+const groundingBatchLocal = 8
+
+func groundingBatchSize() int {
+	if llm.PerCall(llm.TaskGround, groundingBatch) < groundingBatch {
+		return groundingBatchLocal
+	}
+	return groundingBatch
+}
+
 // groundingWindow is how much of the source, on each side of the quote, the
 // checker sees: enough for the question asked or the sentence before, not
 // the article (the extraction already paid for that).
@@ -112,8 +124,9 @@ func groundFacts(ctx context.Context, client *llm.Client, subject, source, url s
 		return facts, out, nil
 	}
 	kept := make([]backend.Fact, 0, len(facts))
-	for start := 0; start < len(facts); start += groundingBatch {
-		batch := facts[start:min(start+groundingBatch, len(facts))]
+	size := groundingBatchSize()
+	for start := 0; start < len(facts); start += size {
+		batch := facts[start:min(start+size, len(facts))]
 		entries, err := askGrounding(ctx, client, subject, source, batch)
 		if err != nil {
 			if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {
