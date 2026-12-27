@@ -535,10 +535,16 @@ func (fi *FactInserter) insertSingleFact(ctx context.Context, input StoreFactInp
 // extraction runs on another endpoint (llm.ExtractionApart), so its document
 // would only be extracted again, for the same fact. The maintenance pass
 // groups the fact and gives it its stance (RunFoldSweep, RunStanceAssignSweep).
-// A fact without an embedding cannot be routed later, and is not kept.
+// A fact without an embedding cannot be routed later, and is not kept. Nor is
+// a ballot: its plugin places it, and the pass would give it the analysis no
+// ballot gets.
 func waitsForStance(ctx context.Context, input StoreFactInput, err error) bool {
-	return ctx.Err() == nil && errors.Is(err, llm.ErrUnavailable) && len(input.Embedding) > 0 && llm.ExtractionApart()
+	return ctx.Err() == nil && input.SourceType != BallotSourceType && errors.Is(err, llm.ErrUnavailable) && len(input.Embedding) > 0 && llm.ExtractionApart()
 }
+
+// BallotSourceType is the source type of the votes of the deputies. They are
+// built from their records and placed in the stances by frpolitics.
+const BallotSourceType = "assemblee_law_page"
 
 func logWaitsForStance(factID int64, input StoreFactInput) {
 	log.Info().Int64("fact_id", factID).Str("subject_entity", input.SubjectEntity).

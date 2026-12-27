@@ -199,8 +199,8 @@ func TestGetFactStanceMapPersonScoped(t *testing.T) {
 }
 
 // TestStanceAssignSweep: the maintenance pass gives a stance to a candidate's
-// fact stored without one, leaves the facts of the other persons alone, and
-// keeps the fact waiting while the LLM is unavailable.
+// fact stored without one, leaves the ballots and the facts of the other
+// persons alone, and keeps the fact waiting while the LLM is unavailable.
 func TestStanceAssignSweep(t *testing.T) {
 	storer, teardown := setupTestDB(t)
 	defer teardown()
@@ -208,20 +208,22 @@ func TestStanceAssignSweep(t *testing.T) {
 	truncateFanoutTables(t, storer)
 
 	emb := pgvector.NewHalfVector(makeUnitEmbedding(0))
-	add := func(name, attributes string) (personID int64) {
+	add := func(name, attributes, sourceType string) (personID int64) {
 		require.NoError(t, storer.pool.QueryRow(ctx,
 			"INSERT INTO persons (name, attributes) VALUES ($1, $2::jsonb) ON CONFLICT (name) DO UPDATE SET attributes = EXCLUDED.attributes RETURNING id", name, attributes).Scan(&personID))
 		var factID, sourceID int64
 		require.NoError(t, storer.pool.QueryRow(ctx,
 			"INSERT INTO facts (fact_text, canonical_verb, embedding) VALUES ('veut la retraite à 64 ans', 'declared', $1) RETURNING id", emb).Scan(&factID))
 		require.NoError(t, storer.pool.QueryRow(ctx,
-			"INSERT INTO fact_sources (fact_id, source_url, source_type, published_at) VALUES ($1, 'https://example.test', 'news', NOW()) RETURNING id", factID).Scan(&sourceID))
+			"INSERT INTO fact_sources (fact_id, source_url, source_type, published_at) VALUES ($1, 'https://example.test', $2, NOW()) RETURNING id", factID, sourceType).Scan(&sourceID))
 		_, err := storer.pool.Exec(ctx, "INSERT INTO fact_mentions (fact_source_id, person_id) VALUES ($1, $2)", sourceID, personID)
 		require.NoError(t, err)
 		return personID
 	}
-	candidate := add("sweep candidate", `{"candidate": true}`)
-	add("sweep other", `{}`)
+	candidate := add("sweep candidate", `{"candidate": true}`, "news")
+	add("sweep candidate", `{"candidate": true}`, core.BallotSourceType)
+	add("sweep voter", `{"candidate": true}`, core.BallotSourceType)
+	add("sweep other", `{}`, "news")
 
 	var up atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -245,14 +247,14 @@ func TestStanceAssignSweep(t *testing.T) {
 	sm, err := core.NewStanceManagerFromEnv(storer)
 	require.NoError(t, err)
 
-	persons, err := storer.ListCandidatesWithOrphanFacts(ctx)
+	persons, err := storer.ListCandidatesWithOrphanStatements(ctx)
 	require.NoError(t, err)
 	require.Len(t, persons, 1)
 	require.Equal(t, candidate, persons[0].ID)
 
 	_, err = core.RunStanceAssignSweep(ctx, storer, sm, 10)
 	require.ErrorIs(t, err, llm.ErrUnavailable)
-	left, err := storer.ListOrphanFactsForPerson(ctx, candidate)
+	left, err := storer.ListOrphanStatementsForPerson(ctx, candidate)
 	require.NoError(t, err)
 	require.Len(t, left, 1, "the fact keeps waiting")
 
@@ -260,7 +262,7 @@ func TestStanceAssignSweep(t *testing.T) {
 	stats, err := core.RunStanceAssignSweep(ctx, storer, sm, 10)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), stats.Assigned)
-	persons, err = storer.ListCandidatesWithOrphanFacts(ctx)
+	persons, err = storer.ListCandidatesWithOrphanStatements(ctx)
 	require.NoError(t, err)
 	require.Empty(t, persons)
 }

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -321,6 +322,26 @@ func TestWorkerExtractionApart(t *testing.T) {
 		}
 		if apart && (idle.idleCalls.Load() != 1 || idle.besideCalls.Load() != 1) {
 			t.Errorf("the maintenance was tried %d times and the feed %d, want once each before the reset", idle.idleCalls.Load(), idle.besideCalls.Load())
+		}
+	}
+}
+
+// TestHousekeepingHeld: a held housekeeping is tried again at the reset, and
+// never within minHold.
+func TestHousekeepingHeld(t *testing.T) {
+	far := time.Now().Add(3 * time.Hour)
+	for name, tc := range map[string]struct{ retryAt, want time.Time }{
+		"far reset":     {far, far},
+		"near reset":    {time.Now().Add(5 * time.Minute), time.Now().Add(minHold)},
+		"unknown reset": {time.Time{}, time.Now().Add(minHold)},
+	} {
+		idle := &outIdle{retryAt: tc.retryAt}
+		var held *heldError
+		if err := runHousekeeping(context.Background(), idle.Idle, DefaultOptions, true); !errors.As(err, &held) {
+			t.Fatalf("%s: %v, want a held housekeeping", name, err)
+		}
+		if d := held.at.Sub(tc.want); d < -time.Second || d > time.Minute {
+			t.Errorf("%s: tried again at %v, want %v", name, held.at, tc.want)
 		}
 	}
 }

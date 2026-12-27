@@ -56,6 +56,7 @@ func TestInsertFacts_WaitsForStance(t *testing.T) {
 		together  bool // the extraction shares the endpoint
 		err       error
 		noVector  bool
+		ballot    bool
 		wantStays bool
 	}{
 		"outage":                 {err: outage, wantStays: true},
@@ -63,6 +64,7 @@ func TestInsertFacts_WaitsForStance(t *testing.T) {
 		"extraction not apart":   {err: outage, together: true},
 		"another failure":        {err: errors.New("bad answer")},
 		"fact without embedding": {err: outage, noVector: true},
+		"ballot":                 {err: outage, ballot: true},
 		"run cancelled":          {err: outage, ctx: cancelled},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -73,7 +75,10 @@ func TestInsertFacts_WaitsForStance(t *testing.T) {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			input := StoreFactInput{SubjectEntity: "p", NormalizedFactText: "veut la retraite à 64 ans", SourceType: "assemblee_law_page", PublishedAt: &testDate}
+			input := StoreFactInput{SubjectEntity: "p", NormalizedFactText: "veut la retraite à 64 ans", SourceType: "assemblee_debat", OriginalQuote: "la retraite à 64 ans", PublishedAt: &testDate}
+			if tc.ballot {
+				input.SourceType = BallotSourceType
+			}
 			if !tc.noVector {
 				input.Embedding = []float32{1, 0}
 			}

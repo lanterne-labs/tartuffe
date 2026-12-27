@@ -51,8 +51,9 @@ const (
 	// (two calls per pair at most, both orders).
 	foldBudget = 2000
 	// assignBudget caps how many facts stored without a stance (the LLM was
-	// unavailable) a pass routes; the others wait for the next one.
-	assignBudget = 2000
+	// unavailable) a pass routes, two or three calls each; the others wait for
+	// the next one, so a long outage does not hold the tasks for hours.
+	assignBudget = 300
 	// detectBudget caps how many pairs a pass judges (one LLM call each, about
 	// 4 s): a pass that judges every person (the first one, a rulebook change)
 	// is cut into passes of about 2 h, so the feed and the tasks run between

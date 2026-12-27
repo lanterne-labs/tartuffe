@@ -319,8 +319,8 @@ func runHousekeeping(ctx context.Context, work func(context.Context) error, opts
 		until := time.Now().Add(opts.MaxLLMWait)
 		var ue *llm.UnavailableError
 		if apart {
-			at := time.Now().Add(opts.Backoff)
-			if errors.As(err, &ue) && ue.RetryAt.After(time.Now()) {
+			at := time.Now().Add(minHold)
+			if errors.As(err, &ue) && ue.RetryAt.After(at) {
 				at = ue.RetryAt
 			}
 			log.Warn().Err(err).Time("retry_at", at).Msg("Worker: LLM unavailable; the housekeeping waits, the extraction goes on")
@@ -356,6 +356,11 @@ func (e *farResetError) Error() string {
 }
 
 func (e *farResetError) Is(target error) bool { return target == errWaited }
+
+// minHold is the shortest wait of a held housekeeping. Each try of the
+// maintenance lets the running tasks end first: a reset said to be minutes
+// away, or not known, must not stop the lanes that often.
+const minHold = 30 * time.Minute
 
 // heldError marks a housekeeping that stopped on an unavailable LLM the
 // extraction does not need: it is tried again at at, and the tasks go on.

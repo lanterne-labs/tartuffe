@@ -128,9 +128,20 @@ func AssignOrphansForPerson(
 // StanceAssignSweepStorer is the storage view of RunStanceAssignSweep.
 type StanceAssignSweepStorer interface {
 	StanceAssignStorer
-	// ListCandidatesWithOrphanFacts is ListPersonsWithOrphanFacts over the
-	// candidates only.
-	ListCandidatesWithOrphanFacts(ctx context.Context) ([]PersonRecord, error)
+	// ListCandidatesWithOrphanStatements is ListPersonsWithOrphanFacts over
+	// the candidates only, and without the ballots.
+	ListCandidatesWithOrphanStatements(ctx context.Context) ([]PersonRecord, error)
+	// ListOrphanStatementsForPerson is ListOrphanFactsForPerson without the
+	// ballots.
+	ListOrphanStatementsForPerson(ctx context.Context, personID int64) ([]StanceRoutingFact, error)
+}
+
+// orphanStatements is a StanceAssignSweepStorer whose orphan facts are the
+// statements only.
+type orphanStatements struct{ StanceAssignSweepStorer }
+
+func (s orphanStatements) ListOrphanFactsForPerson(ctx context.Context, personID int64) ([]StanceRoutingFact, error) {
+	return s.ListOrphanStatementsForPerson(ctx, personID)
 }
 
 // StanceAssignSweepStats counts what a stance assignment sweep did.
@@ -144,10 +155,11 @@ type StanceAssignSweepStats struct {
 // most maxFacts of them. The persons run as many at once as the endpoint
 // serves. An unavailable LLM stops the sweep; the facts left keep waiting. The
 // contradictions found are not bundled here: the maintenance pass regroups
-// them.
+// them. The ballots are left out: no ballot gets the stance analysis
+// (frpolitics places them, and the detection judges their pairs).
 func RunStanceAssignSweep(ctx context.Context, storer StanceAssignSweepStorer, sm *StanceManager, maxFacts int64) (StanceAssignSweepStats, error) {
 	var stats StanceAssignSweepStats
-	persons, err := storer.ListCandidatesWithOrphanFacts(ctx)
+	persons, err := storer.ListCandidatesWithOrphanStatements(ctx)
 	if err != nil {
 		return stats, fmt.Errorf("listing the candidates with a fact without a stance: %w", err)
 	}
@@ -161,7 +173,7 @@ func RunStanceAssignSweep(ctx context.Context, storer StanceAssignSweepStorer, s
 		// The insertion of the person's facts holds the same lock.
 		unlock := subjectLocks.Lock(subjectKey(p.Name))
 		defer unlock()
-		ps, err := AssignOrphansForPerson(ctx, storer, sm, noRebundle, p, false, &maxFacts)
+		ps, err := AssignOrphansForPerson(ctx, orphanStatements{storer}, sm, noRebundle, p, false, &maxFacts)
 		assigned.Add(ps.OrphansAssigned)
 		failed.Add(ps.OrphanFailures)
 		if errors.Is(err, llm.ErrUnavailable) || ctx.Err() != nil {

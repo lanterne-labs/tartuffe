@@ -739,14 +739,20 @@ func (s *PostgresStorer) ListPersonsWithOrphanFacts(ctx context.Context) ([]core
 	return s.personsWithOrphanFacts(ctx, "TRUE")
 }
 
-// ListCandidatesWithOrphanFacts is ListPersonsWithOrphanFacts over the
-// candidates: the other persons' facts get no stance.
-func (s *PostgresStorer) ListCandidatesWithOrphanFacts(ctx context.Context) ([]core.PersonRecord, error) {
-	return s.personsWithOrphanFacts(ctx, CandidateSQL)
+// notBallotSQL is the predicate, over the facts table aliased f, that leaves
+// the ballots out.
+const notBallotSQL = `NOT EXISTS (
+		    SELECT 1 FROM fact_sources bs
+		    WHERE bs.fact_id = f.id AND bs.source_type = '` + core.BallotSourceType + `')`
+
+// ListCandidatesWithOrphanStatements is ListPersonsWithOrphanFacts over the
+// candidates (the other persons' facts get no stance), without the ballots.
+func (s *PostgresStorer) ListCandidatesWithOrphanStatements(ctx context.Context) ([]core.PersonRecord, error) {
+	return s.personsWithOrphanFacts(ctx, CandidateSQL+" AND "+notBallotSQL)
 }
 
-// personsWithOrphanFacts lists the persons under where, a predicate over the
-// persons table aliased p.
+// personsWithOrphanFacts lists the persons under where, a constant predicate
+// over the tables persons (p) and facts (f).
 func (s *PostgresStorer) personsWithOrphanFacts(ctx context.Context, where string) ([]core.PersonRecord, error) {
 	return s.queryPersonRecords(ctx, `
 		SELECT DISTINCT p.id, p.name, COALESCE(p.entity_type, 'person')
@@ -775,6 +781,18 @@ func (s *PostgresStorer) personsWithOrphanFacts(ctx context.Context, where strin
 // cmd/stances_backfill.go's loadFactsForBackfill so we never try to assign a
 // stance to a known dup).
 func (s *PostgresStorer) ListOrphanFactsForPerson(ctx context.Context, personID int64) ([]core.StanceRoutingFact, error) {
+	return s.orphanFactsForPerson(ctx, personID, "TRUE")
+}
+
+// ListOrphanStatementsForPerson is ListOrphanFactsForPerson without the
+// ballots.
+func (s *PostgresStorer) ListOrphanStatementsForPerson(ctx context.Context, personID int64) ([]core.StanceRoutingFact, error) {
+	return s.orphanFactsForPerson(ctx, personID, notBallotSQL)
+}
+
+// orphanFactsForPerson lists the orphan facts under where, a constant
+// predicate over the facts table aliased f.
+func (s *PostgresStorer) orphanFactsForPerson(ctx context.Context, personID int64, where string) ([]core.StanceRoutingFact, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT f.id, f.fact_text, COALESCE(f.embedding_text, ''),
 		       COALESCE(f.canonical_verb, ''), f.embedding, MIN(fs.published_at),
@@ -783,6 +801,7 @@ func (s *PostgresStorer) ListOrphanFactsForPerson(ctx context.Context, personID 
 		JOIN fact_sources fs ON f.id = fs.fact_id
 		JOIN fact_mentions fm ON fm.fact_source_id = fs.id
 		WHERE fm.person_id = $1
+		AND `+where+`
 		AND f.embedding IS NOT NULL
 		AND NOT EXISTS (
 		    SELECT 1 FROM stance_document_facts sdf

@@ -5,8 +5,8 @@ This file tracks high-level changes to the codebase, lessons learned, and mistak
 ## 2026-12-27: On local-extract, facts are stored while Claude is unavailable
 
 - **Why.** A new fact of a candidate needs Claude for its grouping and its stance. While the seats were at their limit the fact was rolled back, its document extracted again later, and the worker claimed no task until the reset, although the GPU box could extract.
-- **What.** When the extraction has its own endpoint (`llm.ExtractionApart`, the profile `local-extract`), such a fact is stored without a stance (`waitsForStance`), and the tasks go on, the backfills too; only the feed and the maintenance pass wait for the reset. The pass then groups the waiting facts (the fold) and routes them (`RunStanceAssignSweep`, 2,000 facts a pass). The other profiles keep their behaviour.
-- **To know.** `facts_without_stance_total` is above 0 during such an outage; it must come back to 0 after the next passes. The feed (votes, transcripts) still waits for Claude.
+- **What.** When the extraction has its own endpoint (`llm.ExtractionApart`, the profile `local-extract`), such a fact is stored without a stance (`waitsForStance`), and the tasks go on, the backfills too; only the feed and the maintenance pass wait for the reset. The pass then groups the waiting facts (the fold) and routes them (`RunStanceAssignSweep`, 300 facts a pass; never a ballot, which frpolitics places itself). On the other profiles the insertion and the worker keep their behaviour, but the pass also routes the statements of the candidates that have no stance for another reason.
+- **To know.** `facts_without_stance_total` is above 0 during such an outage; it must come back to 0 after the next passes. The feed (votes, transcripts) still waits for Claude. So does a document that names a person the database does not know: the check of new names runs on Claude, and the document is tried again at the next task of its person.
 
 ## 2026-12-27: The extraction can run on the GPU box while Claude serves the rest
 
