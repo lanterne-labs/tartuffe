@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-26: The digest tells a page reader out of credit from one that reads again
+
+- **State found.** The paid page reader had no credit since 10 December and 2,867 news pages waited. The digest's line (2026-12-15) knew only how many pages wait: under 50 it said nothing of a reader without credit, and once credit is added it would go on asking for it until the backlog is under 50, at 20 pages a run.
+- **What.** Each run that used the paid reader records how it ended (`job_metrics`, job `page_reader`, `backend/plugins/news/reader_credit.go`). The digest says « lecteur de pages sans crédit : N page(s) de presse attendent » while the reader's last answer is a refusal, from the first page. When 50 pages or more wait and the reader read none for 24 h, without a refusal, it says « N pages de presse attendent d'être lues ». Once the reader reads again it says nothing. A page the local fetch reads does not count as credit (`ExtractedContent.Paid`).
+- **Lesson.** A count of what waits does not say why it waits, nor that the cause is gone. Record the answer of the service and read that.
+
 ## 2026-12-26: A stopped run no longer stores a fact without asking whether it was removed
 
 - **State found.** When a deploy stopped the worker, the lookup of the removed facts was cancelled with the run. `wasRemoved` treated that like a failed lookup and let the fact go on to the insert (17 warnings). The database steps that follow use the same cancelled context, so they normally fail too, but nothing guaranteed it.

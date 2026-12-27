@@ -13,12 +13,14 @@ import (
 	"digital-mirror/backend/core"
 	"digital-mirror/backend/extractor"
 	"digital-mirror/backend/plugins"
+	"digital-mirror/backend/storage"
 )
 
 // memUnread is an UnreadStore in memory.
 type memUnread struct {
 	docs   map[string]*core.SourceDocument
 	nextID int64
+	uses   []storage.JobMetric
 }
 
 func newMemUnread() *memUnread { return &memUnread{docs: map[string]*core.SourceDocument{}} }
@@ -66,6 +68,11 @@ func (m *memUnread) MarkDocumentUnreadable(_ context.Context, id int64, _ error)
 	return m.set(id, core.DocFailed)
 }
 
+func (m *memUnread) RecordJobMetrics(_ context.Context, metrics []storage.JobMetric) error {
+	m.uses = append(m.uses, metrics...)
+	return nil
+}
+
 func (m *memUnread) set(id int64, state string) error {
 	for _, d := range m.docs {
 		if d.ID == id {
@@ -80,6 +87,7 @@ func (m *memUnread) set(id int64, state string) error {
 type pageReader struct {
 	pages map[string]string
 	errs  map[string]error
+	local bool // the pages are read by the local fetch, not the paid reader
 	asked []string
 }
 
@@ -88,7 +96,7 @@ func (r *pageReader) ExtractContent(url string) (*extractor.ExtractedContent, er
 	if err := r.errs[url]; err != nil {
 		return nil, err
 	}
-	return &extractor.ExtractedContent{URL: url, Title: "T", Content: r.pages[url]}, nil
+	return &extractor.ExtractedContent{URL: url, Title: "T", Content: r.pages[url], Paid: !r.local}, nil
 }
 
 func unreadDocs(urls ...string) []core.SourceDocument {
@@ -152,18 +160,4 @@ func TestKeepUnread_AKnownPageKeepsItsDocument(t *testing.T) {
 	require.NoError(t, store.set(1, core.DocExtracted))
 	require.NoError(t, p.keepUnread(context.Background(), target, unreadDocs("https://a.example/1")))
 	assert.Equal(t, core.DocExtracted, store.docs["https://a.example/1"].State)
-}
-
-type countUnread int
-
-func (c countUnread) CountUnreadDocuments(context.Context, string) (int, error) { return int(c), nil }
-
-func TestUnreadLine(t *testing.T) {
-	line, err := UnreadLine(countUnread(12))(context.Background())
-	require.NoError(t, err)
-	assert.Empty(t, line, "a few pages are not worth a line")
-
-	line, err = UnreadLine(countUnread(340))(context.Background())
-	require.NoError(t, err)
-	assert.Equal(t, "340 pages de presse attendent le crédit du lecteur de pages", line)
 }
