@@ -3,7 +3,11 @@ package storage
 import (
 	"context"
 	"digital-mirror/backend/core"
+	"digital-mirror/backend/llm"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,4 +196,73 @@ func TestGetFactStanceMapPersonScoped(t *testing.T) {
 	m, err = storer.GetFactStanceMap(ctx, personR, []int64{factID})
 	require.NoError(t, err)
 	require.Empty(t, m)
+}
+
+// TestStanceAssignSweep: the maintenance pass gives a stance to a candidate's
+// fact stored without one, leaves the ballots and the facts of the other
+// persons alone, and keeps the fact waiting while the LLM is unavailable.
+func TestStanceAssignSweep(t *testing.T) {
+	storer, teardown := setupTestDB(t)
+	defer teardown()
+	ctx := context.Background()
+	truncateFanoutTables(t, storer)
+
+	emb := pgvector.NewHalfVector(makeUnitEmbedding(0))
+	add := func(name, attributes, sourceType string) (personID int64) {
+		require.NoError(t, storer.pool.QueryRow(ctx,
+			"INSERT INTO persons (name, attributes) VALUES ($1, $2::jsonb) ON CONFLICT (name) DO UPDATE SET attributes = EXCLUDED.attributes RETURNING id", name, attributes).Scan(&personID))
+		var factID, sourceID int64
+		require.NoError(t, storer.pool.QueryRow(ctx,
+			"INSERT INTO facts (fact_text, canonical_verb, embedding) VALUES ('veut la retraite à 64 ans', 'declared', $1) RETURNING id", emb).Scan(&factID))
+		require.NoError(t, storer.pool.QueryRow(ctx,
+			"INSERT INTO fact_sources (fact_id, source_url, source_type, published_at) VALUES ($1, 'https://example.test', $2, NOW()) RETURNING id", factID, sourceType).Scan(&sourceID))
+		_, err := storer.pool.Exec(ctx, "INSERT INTO fact_mentions (fact_source_id, person_id) VALUES ($1, $2)", sourceID, personID)
+		require.NoError(t, err)
+		return personID
+	}
+	candidate := add("sweep candidate", `{"candidate": true}`, "news")
+	add("sweep candidate", `{"candidate": true}`, core.BallotSourceType)
+	add("sweep voter", `{"candidate": true}`, core.BallotSourceType)
+	add("sweep other", `{}`, "news")
+
+	var up atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up.Load() {
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"error":{"message":"Insufficient credits"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"reasoning\":\"r\",\"assigned_topic_index\":0,\"new_topic_label\":\"âge de la retraite\",\"new_topic_label_en\":\"retirement age\"}"}}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("FALLBACK_URL", srv.URL+"/v1")
+	t.Setenv("FALLBACK_CHAT_MODEL", "stub")
+	t.Setenv("FALLBACK_KEY", "k")
+	t.Setenv("OPEN_AI_API", "http://127.0.0.1:1/v1")
+	t.Setenv("OPEN_AI_KEY", "k")
+	t.Setenv("OPEN_AI_CHAT_MODEL", "primary")
+	llm.MarkPrimaryDown("sweep test")
+	defer llm.MarkPrimaryUp()
+	sm, err := core.NewStanceManagerFromEnv(storer)
+	require.NoError(t, err)
+
+	persons, err := storer.ListCandidatesWithOrphanStatements(ctx)
+	require.NoError(t, err)
+	require.Len(t, persons, 1)
+	require.Equal(t, candidate, persons[0].ID)
+
+	_, err = core.RunStanceAssignSweep(ctx, storer, sm, 10)
+	require.ErrorIs(t, err, llm.ErrUnavailable)
+	left, err := storer.ListOrphanStatementsForPerson(ctx, candidate)
+	require.NoError(t, err)
+	require.Len(t, left, 1, "the fact keeps waiting")
+
+	up.Store(true)
+	stats, err := core.RunStanceAssignSweep(ctx, storer, sm, 10)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.Assigned)
+	persons, err = storer.ListCandidatesWithOrphanStatements(ctx)
+	require.NoError(t, err)
+	require.Empty(t, persons)
 }

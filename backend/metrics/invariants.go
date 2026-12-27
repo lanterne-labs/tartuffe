@@ -13,7 +13,8 @@ var (
 	// FactsWithoutStance is a backstop for the "every fact has a stance"
 	// invariant enforced at insertion time by core.FactInserter. A non-zero
 	// value means a fact landed in the database without going through the
-	// stance pipeline — investigate immediately.
+	// stance pipeline — investigate, unless the profile is local-extract and
+	// Claude was unavailable: the maintenance pass then routes these facts.
 	FactsWithoutStance = prometheus.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: Namespace,
