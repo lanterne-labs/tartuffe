@@ -151,7 +151,7 @@ func (f *Finder) Find(ctx context.Context, st Statement) (Found, error) {
 		Temperature:    0.0,
 		MaxTokens:      200,
 		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-		Task:           llm.TaskExtract,
+		Task:           llm.TaskStatementDay,
 	})
 	if err != nil {
 		return Found{}, fmt.Errorf("statement day: writing the queries: %w", err)
@@ -210,7 +210,7 @@ func (f *Finder) Find(ctx context.Context, st Statement) (Found, error) {
 		Temperature:    0.0,
 		MaxTokens:      700,
 		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-		Task:           llm.TaskExtract,
+		Task:           llm.TaskStatementDay,
 	})
 	if err != nil {
 		return Found{}, fmt.Errorf("statement day: reading the results: %w", err)

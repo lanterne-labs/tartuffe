@@ -219,7 +219,7 @@ func (f *Finder) findInPages(ctx context.Context, st Statement, results []search
 			Temperature:    0.0,
 			MaxTokens:      700,
 			ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-			Task:           llm.TaskExtract,
+			Task:           llm.TaskStatementDay,
 		})
 		if err != nil {
 			return Found{}, fmt.Errorf("statement day: reading a page: %w", err)

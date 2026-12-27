@@ -154,7 +154,7 @@ func (d *StatementDater) confirmed(ctx context.Context, person, factText, quote,
 		Temperature:    0.0,
 		MaxTokens:      250,
 		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-		Task:           llm.TaskExtract,
+		Task:           llm.TaskStatementDay,
 	})
 	if err != nil {
 		return false, "", fmt.Errorf("statement dater: confirming: %w", err)
@@ -194,7 +194,7 @@ func (d *StatementDater) StatementDateInArticle(ctx context.Context, person, fac
 		Temperature:    0.0,
 		MaxTokens:      300,
 		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
-		Task:           llm.TaskExtract,
+		Task:           llm.TaskStatementDay,
 	})
 	if err != nil {
 		return nil, "", fmt.Errorf("statement dater: %w", err)

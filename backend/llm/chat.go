@@ -57,8 +57,10 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (string, *ChatRespon
 	if err != nil {
 		return "", nil, err
 	}
-	body, err := c.DoRequest(ctx, c.URL, c.Key, payload)
-	release()
+	body, err := func() ([]byte, error) {
+		defer release()
+		return c.DoRequest(ctx, c.URL, c.Key, payload)
+	}()
 	if err != nil {
 		return "", nil, err
 	}
