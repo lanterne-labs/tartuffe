@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ type Routing struct {
 
 	switched sync.Map // fallbackSwitch -> true: the switches already logged
 	skips    endpointSkips
+
+	localOnce  sync.Once
+	localSlots chan struct{} // see acquireLocal
 }
 
 // fallbackSwitch names a switch of the calls of a task from an endpoint to
@@ -523,6 +527,19 @@ func PerCall(task Task, n int) int {
 // them usable. An endpoint that does not say otherwise gets it.
 const LocalContextTokens = 14000
 
+// localContextEnv replaces LocalContextTokens for a server whose slots hold
+// more (or fewer) tokens: the usable tokens of one slot, prompt and answer.
+const localContextEnv = "LLM_LOCAL_CONTEXT_TOKENS"
+
+// localContextTokens is the context of a call on the local endpoint. A value
+// of localContextEnv that is not a positive number is ignored.
+func localContextTokens() int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(localContextEnv))); err == nil && n > 0 {
+		return n
+	}
+	return LocalContextTokens
+}
+
 // claudeContextTokens is the context of a Claude call (Sonnet and Opus 5.5).
 const claudeContextTokens = 200000
 
@@ -539,12 +556,12 @@ type contextEndpoint interface {
 func ContextTokens(task Task) int {
 	r := activeRouting()
 	if r == nil {
-		return LocalContextTokens
+		return localContextTokens()
 	}
 	if e, ok := r.Endpoints[r.Route(task).Endpoint].(contextEndpoint); ok {
 		return e.ContextTokens()
 	}
-	return LocalContextTokens
+	return localContextTokens()
 }
 
 func activeRouting() *Routing {
@@ -615,6 +632,8 @@ func SetRouting(r *Routing) (restore func(), err error) {
 const (
 	profileLocal      = "local"
 	profileClaudeTeam = "claude-team"
+	// profileLocalExtract is claude-team with the extraction on the GPU box.
+	profileLocalExtract = "local-extract"
 )
 
 // claudeTeamModel is the model of the claude-team profile, except for
@@ -634,6 +653,12 @@ const claudeTeamOpusModel = "claude-opus-5-5"
 // 35/45). One call per proposed contradiction: a small share of the calls.
 var claudeTeamOpusTasks = []Task{TaskOccurrence, TaskDedupBatch, TaskEntityDedup, TaskAudit, TaskVerify}
 
+// localExtractTasks are the tasks of the extraction of a document: the facts,
+// and the check of each against its quote. Measured on 27 pages and batches of
+// tweets (2026-12-27): of the facts of Muse Glimmer 1.5 30B, 94 % were usable
+// (Sonnet 98 %) with as many serious errors as Sonnet (1).
+var localExtractTasks = []Task{TaskExtract, TaskGround}
+
 // profileRouting builds the routing of a profile, with the endpoints that it
 // needs:
 //   - local: every task to the local endpoint.
@@ -644,10 +669,22 @@ var claudeTeamOpusTasks = []Task{TaskOccurrence, TaskDedupBatch, TaskEntityDedup
 //     fallback, with the same model and effort: when every seat is at its
 //     usage limit, the call overflows to the API, up to claudeAPIRunCapUSD
 //     per run.
+//   - local-extract: claude-team, but localExtractTasks go to the local
+//     endpoint. They never overflow to Claude: a box that is away makes the
+//     documents wait (or go to its OpenRouter fallback when one is set).
 func profileRouting(profile string) (*Routing, error) {
 	switch profile {
 	case profileLocal:
 		return localRouting(), nil
+	case profileLocalExtract:
+		r, err := profileRouting(profileClaudeTeam)
+		if err != nil {
+			return nil, fmt.Errorf("LLM_PROFILE %s: %w", profile, err)
+		}
+		for _, task := range localExtractTasks {
+			r.Tasks[task] = Route{Endpoint: EndpointLocal}
+		}
+		return r, nil
 	case profileClaudeTeam:
 		e, err := NewClaudeTeamEndpointFromEnv()
 		if err != nil {
@@ -679,7 +716,7 @@ func profileRouting(profile string) (*Routing, error) {
 		}
 		return r, nil
 	default:
-		return nil, fmt.Errorf("unknown LLM_PROFILE %q (known: %s, %s)", profile, profileLocal, profileClaudeTeam)
+		return nil, fmt.Errorf("unknown LLM_PROFILE %q (known: %s, %s, %s)", profile, profileLocal, profileClaudeTeam, profileLocalExtract)
 	}
 }
 
@@ -689,6 +726,35 @@ func LogUsage() {
 	r := activeRouting()
 	for name, e := range r.Endpoints {
 		log.Info().Str("endpoint", string(name)).Str("usage", e.UsageReport()).Msg("LLM usage of the process")
+	}
+}
+
+// localParallelEnv is how many calls the local endpoint gets at once from a
+// process whose default route is Claude (default 1; the slots of the server).
+const localParallelEnv = "LLM_LOCAL_PARALLEL"
+
+func localParallel() int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(localParallelEnv))); err == nil && n > 0 {
+		return n
+	}
+	return 1
+}
+
+// acquireLocal waits for a free slot of the local endpoint and returns its
+// release. Work runs as many items at once as the default route serves
+// (Concurrency): on local-extract that is the seats' count, and the calls
+// that queued at the box would reach the 100 s cut of Cloudflare. With a
+// local default route the callers already run one at a time: no wait.
+func (r *Routing) acquireLocal(ctx context.Context) (release func(), err error) {
+	if r == nil || r.Default.Endpoint == EndpointLocal {
+		return func() {}, nil
+	}
+	r.localOnce.Do(func() { r.localSlots = make(chan struct{}, localParallel()) })
+	select {
+	case r.localSlots <- struct{}{}:
+		return func() { <-r.localSlots }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for the local endpoint: %w", ctx.Err())
 	}
 }
 

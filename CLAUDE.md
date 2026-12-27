@@ -219,10 +219,16 @@ FIRECRAWL_API_KEY=...
 FRPOLITICS_CACHE_DIR=/data/frpolitics-cache  # Persistent cache for AN data (the host volume mount)
 
 # LLM routing (backend/llm/endpoint.go)
-LLM_PROFILE=local                # local (default) or claude-team; the profile routes each LLM task to an endpoint.
+LLM_PROFILE=local                # local (default), claude-team or local-extract; the profile routes each LLM task to an endpoint.
                                  # local: the GPU box (OPEN_AI_API) with the OpenRouter fallback, as before.
                                  # claude-team: the Team seats first; when every seat is at its usage limit, the
                                  # Claude API (ANTHROPIC_API_KEY) serves, capped per UTC day.
+                                 # local-extract: claude-team, with the extraction of the facts and their check
+                                 # against the quotes on the GPU box (never on Claude: a box that is away makes the documents wait)
+LLM_LOCAL_CONTEXT_TOKENS=14000   # the usable tokens of one slot of the local server, prompt and answer (default 14000). The
+                                 # extraction rules take about 10,000 tokens: under about 18,000 a page is cut into pieces of 512
+                                 # characters. 32000 (a slot of 32k) gives the pieces of 16,000 characters that Claude gets.
+LLM_LOCAL_PARALLEL=1             # local-extract: how many calls go to the local server at once (default 1; its slots)
 CLAUDE_API_DAY_CAP_USD=25        # the cap of the API key per UTC day (default 25): the seats have no cap of ours,
                                  # only Anthropic's usage windows; the key stops at the cap and serves again the next day
 LLM_EXTRACTION_SHARE=0.6         # while the API key pays (every seat at its limit): the share of what is left of the

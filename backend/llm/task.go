@@ -32,6 +32,7 @@ const (
 	TaskGroupSummary  Task = "group-summary"  // one summary sentence of a contradiction group
 	TaskLawSummary    Task = "law-summary"    // short titles and summaries of a batch of laws
 	TaskRestatement   Task = "restatement"    // two contradictions sharing a fact: one counted twice?
+	TaskStatementDay  Task = "statement-day"  // the exact day of a statement, from an article or a search
 	TaskGround        Task = "ground"         // extracted facts against their quotes: grounded, rewrite or drop
 	TaskExplain       Task = "explain"        // the explanation of a contradiction shown to readers
 	TaskTweet         Task = "tweet"          // the X bot's versions of a tweet on a contradiction
@@ -42,7 +43,7 @@ var AllTasks = []Task{
 	TaskOccurrence, TaskDedupBatch, TaskExtract, TaskStanceAnalyze, TaskStanceAssign,
 	TaskStanceLabel, TaskStanceMerge, TaskDetect, TaskVerify, TaskAudit, TaskBundle,
 	TaskEntityDedup, TaskEntityFilter, TaskComplaint, TaskHandle, TaskTranslate, TaskGroupSummary,
-	TaskLawSummary, TaskRestatement, TaskGround, TaskExplain, TaskTweet,
+	TaskLawSummary, TaskRestatement, TaskStatementDay, TaskGround, TaskExplain, TaskTweet,
 }
 
 // thinkingTasks are the tasks that think in production. A task thinks only
