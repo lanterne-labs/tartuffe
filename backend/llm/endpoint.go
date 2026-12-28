@@ -72,7 +72,7 @@ type Routing struct {
 	localOnce  sync.Once
 	localSlots chan struct{} // see acquireLocal
 
-	localBadReplies atomic.Int32 // unreadable replies of the box in a row (tryLocal)
+	localUseless atomic.Int32 // calls to the box in a row without a usable answer (tryLocal)
 }
 
 // fallbackSwitch names a switch of the calls of a task from an endpoint to

@@ -85,7 +85,9 @@ func TestLocalFirstFallsBackToClaude(t *testing.T) {
 		"request refused": {400, "context too long", 1, false},
 		"empty reply":     {200, `{"choices":[]}`, 1, false},
 		"not JSON":        {200, `oops`, 1, false},
-		"key refused":     {403, "forbidden", 1, true},
+		"key unknown":     {401, "unauthorized", 1, true},
+		"text refused":    {403, "forbidden", 1, false},
+		"error in a 200":  {200, `{"error":{"message":"` + strings.Repeat("oops", 5000) + `"}}`, 1, false},
 		"cut reply":       {200, `{"choices":[{"message":{"content":"{\"a"},"finish_reason":"length"}]}`, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -121,33 +123,59 @@ func TestLocalFirstFallsBackToClaude(t *testing.T) {
 	}
 }
 
-// Three unreadable replies in a row are an outage: a login page answers 200.
-func TestLocalFirstSkipsABoxOfBadReplies(t *testing.T) {
-	var calls atomic.Int32
-	c, r := localFirstClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) == 3 { // a good reply in between starts the count again
-			fmt.Fprint(w, boxReply)
-			return
+// Five calls in a row without a usable answer are an outage, whatever the kind:
+// a login page answers 200, an expired key 403.
+func TestLocalFirstSkipsAUselessBox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+	}{
+		"login page": {200, "<html>Sign in</html>"},
+		"cut":        {200, `{"choices":[{"message":{"content":"{"},"finish_reason":"length"}]}`},
+		"unreadable": {200, `{"choices":[{"message":{"content":"no"},"finish_reason":"stop"}]}`},
+		"refused":    {403, "forbidden"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			c, r := localFirstClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				if calls.Add(1) == 3 { // a good reply in between starts the count again
+					fmt.Fprint(w, boxReply)
+					return
+				}
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			})
+			req := assignReq()
+			req.Usable = func(s string) bool { return s != "no" }
+			for range 10 {
+				if got, _, err := c.Chat(context.Background(), req); err != nil || got == "" {
+					t.Fatalf("got %q %v", got, err)
+				}
+			}
+			if n := calls.Load(); n != 3+localUselessMax {
+				t.Errorf("%d calls reached the box, want %d: two bad, one good, five bad, then none", n, 3+localUselessMax)
+			}
+			// A probe without a usable answer renews the skip at once.
+			r.skips.mu.Lock()
+			r.skips.m[EndpointLocal].until = time.Now().Add(-time.Second)
+			r.skips.mu.Unlock()
+			if _, _, err := c.Chat(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			if n := calls.Load(); n != 4+localUselessMax || !r.skips.skipped(EndpointLocal) {
+				t.Errorf("%d calls, skipped %v: the probe must reach the box and renew the skip", n, r.skips.skipped(EndpointLocal))
+			}
+		})
+	}
+}
+
+// The error text of the box goes to the log cut, not whole.
+func TestLocalReplyErrorIsCut(t *testing.T) {
+	long := strings.Repeat("x", 100000)
+	for _, body := range []string{long, `{"choices":[],"id":"` + long + `"}`, `{"error":{"message":"` + long + `"}}`} {
+		if _, _, err := decodeLocalReply(assignReq(), []byte(body)); err == nil || len(err.Error()) > 2*maxOutputSnippet {
+			t.Errorf("%.20s: want a short error", body)
 		}
-		fmt.Fprint(w, "<html>Sign in</html>")
-	})
-	for range 8 {
-		if got, _, err := c.Chat(context.Background(), assignReq()); err != nil || got == "" {
-			t.Fatalf("got %q %v", got, err)
-		}
-	}
-	if n := calls.Load(); n != 6 {
-		t.Errorf("%d calls reached the box, want 6: two bad, one good, three bad, then none", n)
-	}
-	// A probe that gets a login page renews the skip at once.
-	r.skips.mu.Lock()
-	r.skips.m[EndpointLocal].until = time.Now().Add(-time.Second)
-	r.skips.mu.Unlock()
-	if _, _, err := c.Chat(context.Background(), assignReq()); err != nil {
-		t.Fatal(err)
-	}
-	if !r.skips.skipped(EndpointLocal) {
-		t.Error("a bad reply to the probe must renew the skip")
 	}
 }
 

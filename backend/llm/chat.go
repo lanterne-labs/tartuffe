@@ -88,7 +88,7 @@ func decodeLocalReply(req ChatRequest, body []byte) (string, *ChatResponse, erro
 		return "", nil, fmt.Errorf("decode chat response: %w (raw: %s)", err, outputSnippet(string(body)))
 	}
 	if resp.Error != nil {
-		return "", &resp, fmt.Errorf("chat API error: [%s] %s - %s", resp.Error.Code, resp.Error.Type, resp.Error.Message)
+		return "", &resp, fmt.Errorf("chat API error: [%s] %s - %s", resp.Error.Code, resp.Error.Type, outputSnippet(resp.Error.Message))
 	}
 	if len(resp.Choices) == 0 || resp.Choices[0].Message.Content == "" {
 		return "", &resp, fmt.Errorf("chat API returned no content (raw: %s)", outputSnippet(string(body)))

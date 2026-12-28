@@ -29,9 +29,11 @@ const localFirstTimeout = 210 * time.Second
 // Variable so tests can shrink it.
 var localFirstWait = 90 * time.Second
 
-// localBadRepliesMax is how many unreadable replies in a row make the box count
-// as away: a login page or an error in place of a completion.
-const localBadRepliesMax = 3
+// localUselessMax is how many calls in a row without a usable answer make the
+// box count as away: a login page in place of a completion, a refused key, a
+// model that cuts each reply. One text can cost two such calls (its label pass
+// and its assignment), so the limit is above what one bad text causes.
+const localUselessMax = 5
 
 // localFirst sends req to the local endpoint, and to the Claude route behind rt
 // when the box gives no usable answer: it is away or busy for too long, it
@@ -59,14 +61,16 @@ func (c *Client) localFirst(ctx context.Context, r *Routing, req ChatRequest, rt
 var errLocalSkipped = errors.New("local endpoint skipped")
 
 // boxRefusesAll reports whether err is the refusal of the box itself and not of
-// one request: an expired access key, or no such model or address.
+// one request: an unknown key, or no such model or address. A 403 is not here:
+// Cloudflare also gives it to one text that looks like an attack. An expired
+// access key gives it to each call, and localUselessMax ends that.
 func boxRefusesAll(err error) bool {
 	var ce *ClientError
 	if !errors.As(err, &ce) {
 		return false
 	}
 	switch ce.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+	case http.StatusUnauthorized, http.StatusNotFound:
 		return true
 	}
 	return false
@@ -116,26 +120,32 @@ func (c *Client) tryLocal(ctx context.Context, r *Routing, req ChatRequest) (str
 	var content string
 	var resp *ChatResponse
 	if err == nil {
-		if content, resp, err = decodeLocalReply(req, body); err != nil {
-			// One bad reply can be the request's fault, but not that of a
-			// probe: the box must show that it is back.
-			away = r.localBadReplies.Add(1) >= localBadRepliesMax || tok.probe
-		} else {
-			r.localBadReplies.Store(0)
+		content, resp, err = decodeLocalReply(req, body)
+		switch {
+		case err != nil:
+		case resp.Choices[0].FinishReason == "length":
+			err = errors.New("the reply of the local model was cut at max_tokens")
+		case !usable(req, content):
+			err = fmt.Errorf("the caller cannot read the reply of the local model: %s", outputSnippet(content))
 		}
 	}
-	if away && ctx.Err() == nil { // a caller that gave up says nothing of the box
-		r.localBadReplies.Store(0)
+	switch {
+	case err == nil:
+		r.localUseless.Store(0)
+	case ctx.Err() != nil: // a caller that gave up says nothing of the box
+		away = false
+	case !away:
+		// One such call can be the request's fault, but a probe must show
+		// that the box is back.
+		away = r.localUseless.Add(1) >= localUselessMax || tok.probe
+	}
+	if away {
+		r.localUseless.Store(0)
 		err = &UnavailableError{Endpoint: EndpointLocal, Err: fmt.Errorf("%w: %w", ErrUnavailable, err)}
 	}
 	r.skips.record(ctx, EndpointLocal, tok, err)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", nil, err
-	case resp.Choices[0].FinishReason == "length":
-		return "", nil, errors.New("the reply of the local model was cut at max_tokens")
-	case !usable(req, content):
-		return "", nil, fmt.Errorf("the caller cannot read the reply of the local model: %s", outputSnippet(content))
 	}
 	return content, resp, nil
 }
