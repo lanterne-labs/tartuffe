@@ -134,6 +134,7 @@ func (s *SocialData) lookup(ctx context.Context, ids []string) ([]Tweet, error) 
 // userInfo returns the live profile of a handle; nil when it does not exist.
 func (s *SocialData) userInfo(ctx context.Context, handle string) (*userInfo, error) {
 	var answer struct {
+		ScreenName  string `json:"screen_name"`
 		Name        string `json:"name"`
 		Description string `json:"description"`
 		Verified    bool   `json:"verified"`
@@ -145,6 +146,10 @@ func (s *SocialData) userInfo(ctx context.Context, handle string) (*userInfo, er
 	}
 	if err != nil {
 		return nil, err
+	}
+	if answer.ScreenName == "" {
+		// An empty profile would confirm a handle nobody saw.
+		return nil, &AnswerError{Service: s.api.name, Missing: "screen_name"}
 	}
 	return &userInfo{Name: answer.Name, Description: answer.Description, IsVerified: answer.Verified, Followers: answer.Followers}, nil
 }

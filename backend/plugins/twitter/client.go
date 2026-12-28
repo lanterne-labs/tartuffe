@@ -207,8 +207,11 @@ func searchAll(ctx context.Context, name, query string, opts FetchOptions, page 
 	asked, cursor, oldest, strays := full, "", uint64(0), 0
 	for len(all) < limit {
 		p, err := page(ctx, asked, cursor)
-		noteSearch(err, time.Now())
 		if err != nil {
+			// A search that we stopped says nothing about the service.
+			if ctx.Err() == nil {
+				noteSearch(err, time.Now())
+			}
 			return nil, fmt.Errorf("failed to fetch tweets page: %w", err)
 		}
 		fresh := 0
@@ -240,6 +243,9 @@ func searchAll(ctx context.Context, name, query string, opts FetchOptions, page 
 			asked = fmt.Sprintf("%s max_id:%d", full, oldest-1)
 		}
 	}
+	// Only a whole search is a served one: when the second pages fail, the
+	// first ones still answer.
+	noteSearch(nil, time.Now())
 	log.Info().Str("source", name).Str("query", full).Int("tweets_fetched", len(all)).Msg("twitter: fetch completed")
 	return all, nil
 }

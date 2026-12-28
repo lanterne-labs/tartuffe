@@ -138,6 +138,54 @@ func TestOutageLine(t *testing.T) {
 	assert.Empty(t, OutageLine(*day(26)))
 }
 
+// TestOutageOfTheSecondPage: a first page that answers does not hide that no
+// search ends, and a search that we stop is not an outage.
+func TestOutageOfTheSecondPage(t *testing.T) {
+	t.Cleanup(func() { noteSearch(nil, time.Time{}) })
+	noteSearch(nil, time.Now())
+	s := &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("cursor") != "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, `{"next_cursor":"c1","tweets":[{"id_str":"5","full_text":"a"}]}`)
+	})}
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := s.FetchTweets(stopped, "from:x", FetchOptions{})
+	require.Error(t, err)
+	assert.Empty(t, OutageLine(time.Now().Add(4*time.Hour)))
+
+	noteSearch(search.ErrUnavailable, time.Now().Add(-4*time.Hour))
+	_, err = s.FetchTweets(context.Background(), "from:x", FetchOptions{})
+	require.ErrorIs(t, err, search.ErrUnavailable)
+	assert.NotEmpty(t, OutageLine(time.Now()), "the first page did not clear the outage")
+}
+
+// TestUserInfo: a profile is read, a missing one is nil, and an answer without
+// a profile confirms nothing.
+func TestUserInfo(t *testing.T) {
+	status, body := http.StatusOK, `{"screen_name":"x","name":"X","description":"Député","verified":true,"followers_count":7}`
+	s := &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	})}
+	info, err := s.userInfo(context.Background(), "x")
+	require.NoError(t, err)
+	assert.Equal(t, &userInfo{Name: "X", Description: "Député", IsVerified: true, Followers: 7}, info)
+
+	body = `{"status":"error","message":"busy"}`
+	info, err = s.userInfo(context.Background(), "x")
+	var ae *AnswerError
+	require.ErrorAs(t, err, &ae)
+	assert.Nil(t, info)
+
+	status = http.StatusNotFound
+	info, err = s.userInfo(context.Background(), "x")
+	require.NoError(t, err)
+	assert.Nil(t, info)
+}
+
 // TestNoRedirect: the key does not follow a redirect.
 func TestNoRedirect(t *testing.T) {
 	followed := false
