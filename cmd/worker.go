@@ -118,7 +118,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 
 	d := deps.New(storer)
 	hk := worker.NewHousekeeping(storer, d)
-	// The twitterapi.io account is prepaid: a backfill leaves a reserve for
+	// The SocialData account is prepaid: a backfill leaves a reserve for
 	// the daily watch, and the digest says when backfills wait for credit.
 	reserve := twittercredit.ReserveFromEnv()
 	startDigest(ctx, storer, hk.Feeding, func(ctx context.Context) (string, error) {
@@ -143,7 +143,7 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	return err
 }
 
-// twitterPlugin is the name of the plugin that reads twitterapi.io.
+// twitterPlugin is the name of the plugin that reads the tweets.
 const twitterPlugin = "twitter"
 
 // startDigest sends the daily digest on Telegram (backend/digest): the new

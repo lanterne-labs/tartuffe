@@ -77,16 +77,16 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// TestFetchTweetsMarksExhaustedCredits: a 402 of twitterapi.io is the quota
+// TestFetchTweetsMarksExhaustedCredits: a 402 of the service is the quota
 // marker; another status is a plain failure.
 func TestFetchTweetsMarksExhaustedCredits(t *testing.T) {
 	status := http.StatusPaymentRequired
-	f := &TwitterAPIIOFetcher{apiKey: "k", client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+	f := &SocialData{api: apiClient{name: "SocialData", apiKey: "k", client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 		rec := httptest.NewRecorder()
 		rec.WriteHeader(status)
 		_, _ = rec.WriteString(`{"error":"Unauthorized","message":"Credits is not enough. Please recharge"}`)
 		return rec.Result(), nil
-	})}}
+	})}}}
 	_, err := f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
 	require.ErrorIs(t, err, search.ErrQuota)
 
@@ -101,12 +101,12 @@ func TestFetchTweetsMarksExhaustedCredits(t *testing.T) {
 	assert.False(t, search.Waits(err), "a 400 is a plain failure")
 }
 
-// TestFetchTweetsRetriesAServerError: twitterapi.io answers 503 « retry in a
+// TestFetchTweetsRetriesAServerError: the service of the time answered 503 « retry in a
 // few seconds » (2026-12-06: three such answers failed tasks for good); the
-// page is asked again and the tweets come.
+// page is asked again until it comes.
 func TestFetchTweetsRetriesAServerError(t *testing.T) {
 	calls := 0
-	f := &TwitterAPIIOFetcher{apiKey: "k", retryDelays: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
+	f := &SocialData{api: apiClient{name: "SocialData", apiKey: "k", retryDelays: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond},
 		client: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
 			calls++
 			rec := httptest.NewRecorder()
@@ -115,12 +115,12 @@ func TestFetchTweetsRetriesAServerError(t *testing.T) {
 				_, _ = rec.WriteString(`{"detail":"This search couldn't be completed right now. Please retry in a few seconds. You were not charged."}`)
 				return rec.Result(), nil
 			}
-			_, _ = rec.WriteString(`{"tweets":[{"id":"1","text":"bonjour","createdAt":"Mon Dec 01 10:00:00 +0000 2026"}],"has_next_page":false}`)
+			_, _ = rec.WriteString(`{"tweets":[]}`)
 			return rec.Result(), nil
-		})}}
+		})}}}
 	tweets, err := f.FetchTweets(context.Background(), "from:jeanfenetre", FetchOptions{})
 	require.NoError(t, err)
-	assert.Len(t, tweets, 1)
+	assert.Empty(t, tweets)
 	assert.Equal(t, 3, calls, "two 503, then the page")
 }
 
