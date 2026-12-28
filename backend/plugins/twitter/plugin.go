@@ -30,7 +30,7 @@ func (Plugin) HistoryFetched(ctx context.Context, d *deps.Deps, targets []plugin
 // NewProviderFromDeps builds a Provider on the shared components. Returns an
 // error when the tweet API key is not configured.
 func NewProviderFromDeps(d *deps.Deps) (*Provider, error) {
-	fetcher, err := NewTwitterAPIIOFetcherFromEnv()
+	fetcher, err := NewSocialDataFromEnv()
 	if err != nil {
 		return nil, fmt.Errorf("tweet fetcher: %w", err)
 	}

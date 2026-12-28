@@ -2,13 +2,9 @@ package twitter
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -33,62 +29,12 @@ type DiscoveryOptions struct {
 	TargetIDs    []int64 // if non-empty, only discover for these person IDs (queue-scoped)
 }
 
-// userInfo holds live profile data fetched from twitterapi.io.
+// userInfo holds live profile data fetched from SocialData.
 type userInfo struct {
 	Name        string
 	Description string
 	IsVerified  bool
 	Followers   int
-}
-
-// fetchUserInfo calls twitterapi.io to get live profile info for a handle.
-// Returns nil (no error) if the API key is absent or the handle doesn't exist.
-func fetchUserInfo(ctx context.Context, apiKey, handle string) (*userInfo, error) {
-	if apiKey == "" {
-		return nil, nil
-	}
-
-	reqURL := "https://api.twitterapi.io/twitter/user/info?userName=" + url.QueryEscape(handle)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("X-API-Key", apiKey)
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("API status %d: %s", resp.StatusCode, body)
-	}
-
-	var apiResp struct {
-		Data struct {
-			Name           string `json:"name"`
-			Description    string `json:"description"`
-			IsVerified     bool   `json:"isVerified"`
-			IsBlueVerified bool   `json:"isBlueVerified"`
-			Followers      int    `json:"followers"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-
-	return &userInfo{
-		Name:        apiResp.Data.Name,
-		Description: apiResp.Data.Description,
-		IsVerified:  apiResp.Data.IsVerified || apiResp.Data.IsBlueVerified,
-		Followers:   apiResp.Data.Followers,
-	}, nil
 }
 
 // candidate is a potential Twitter handle found in search results.
@@ -97,7 +43,7 @@ type candidate struct {
 	Direct     bool      // true when the SERP result URL is itself a twitter.com/x.com profile page
 	Bio        string    // SERP snippet; used as fallback when UserInfo is nil
 	ProfileURL string    // the twitter.com/x.com URL when Direct is true
-	UserInfo   *userInfo // live profile data from twitterapi.io (nil if unavailable)
+	UserInfo   *userInfo // live profile data from SocialData (nil if unavailable)
 }
 
 var (
@@ -206,12 +152,16 @@ func Discover(ctx context.Context, d *deps.Deps, opts DiscoveryOptions) (int, er
 	if llmCfg.BaseURL == "" {
 		llmCfg.BaseURL = llm.DefaultBaseURL
 	}
+	profiles, err := NewSocialDataFromEnv()
+	if err != nil {
+		log.Warn().Err(err).Msg("twitter: handles are discovered without their live profiles")
+	}
 	dc := &discoverer{
-		store:         store,
-		searcher:      searcher,
-		client:        llmCfg.NewClient("twitter-discovery"),
-		httpClient:    &http.Client{Timeout: 15 * time.Second},
-		twitterAPIKey: os.Getenv("TWITTER_API_IO_KEY"),
+		store:      store,
+		searcher:   searcher,
+		client:     llmCfg.NewClient("twitter-discovery"),
+		httpClient: &http.Client{Timeout: 15 * time.Second},
+		profiles:   profiles,
 	}
 
 	var discovered int
@@ -261,11 +211,11 @@ func Discover(ctx context.Context, d *deps.Deps, opts DiscoveryOptions) (int, er
 
 // discoverer holds what the per-person handle discovery needs.
 type discoverer struct {
-	store         *Store
-	searcher      search.WebSearcher
-	client        *llm.Client
-	httpClient    *http.Client // Wikipedia lookups
-	twitterAPIKey string
+	store      *Store
+	searcher   search.WebSearcher
+	client     *llm.Client
+	httpClient *http.Client // Wikipedia lookups
+	profiles   *SocialData  // live profiles; nil without its key
 }
 
 // discover searches the person's handle, has the LLM confirm it and links it.
@@ -298,12 +248,12 @@ func (dc *discoverer) discover(ctx context.Context, person core.PersonRecord, op
 
 	candidates := extractHandlesFromWeb(results)
 
-	// Enrich direct SERP hits with live profile data from twitterapi.io.
+	// Enrich direct SERP hits with live profile data from SocialData.
 	for idx, c := range candidates {
-		if !c.Direct {
+		if !c.Direct || dc.profiles == nil {
 			continue
 		}
-		info, err := fetchUserInfo(ctx, dc.twitterAPIKey, c.Handle)
+		info, err := dc.profiles.userInfo(ctx, c.Handle)
 		if err != nil {
 			log.Warn().Err(err).Str("handle", c.Handle).Msg("Failed to fetch Twitter user info")
 			continue
@@ -357,7 +307,7 @@ func (dc *discoverer) discover(ctx context.Context, person core.PersonRecord, op
 	// Hard guardrail: never link a handle without a live Twitter bio
 	// confirming it. The LLM can be tricked by SERP-adjacent results when
 	// no bio is available (Alexey Meshkov → @ambrusfrance was linked when
-	// TwitterAPI.io was 402'd and UserInfo was nil for all candidates).
+	// the profile service was 402'd and UserInfo was nil for all candidates).
 	// Without a bio, prefer "no link" — the next discovery run retries
 	// once the API is healthy.
 	if !handleConfirmedByBio(confirmedHandle, candidates) {
@@ -408,7 +358,7 @@ func askHandle(ctx context.Context, client *llm.Client, personName string, resul
 }
 
 // handleConfirmedByBio is the deterministic post-LLM guardrail: a handle is
-// linkable only when a live bio from TwitterAPI.io was fetched for it, since
+// linkable only when a live bio from SocialData was fetched for it, since
 // that bio is the LLM's only way to falsify a SERP-adjacent false positive.
 // A handle absent from the candidate list is an LLM hallucination.
 func handleConfirmedByBio(handle string, candidates []candidate) bool {

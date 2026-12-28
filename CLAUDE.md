@@ -251,12 +251,13 @@ CLAUDE_TEAM_RESERVE_PERCENT=90   # the reserve of the seats (default 90, 0: none
 ANTHROPIC_API_KEY=sk-ant-...     # Claude API key: the overflow of the seats on claude-team (optional: without it the
                                  # worker waits for the seat reset), and the goldens (make llm-goldens LLM_CLAUDE=...)
 
-# The twitterapi.io account is prepaid, and other tools use the same key (backend/twittercredit)
-TWITTER_API_IO_RESERVE_USD=2     # the credit a backfill leaves in the account (default 2; 0: no reserve): a Twitter task
+# The tweets come from SocialData (backend/plugins/twitter/socialdata.go): prepaid, and unofficial, so it can close overnight.
+SOCIALDATA_API_KEY=...           # https://socialdata.tools: $0.20 per 1,000 tweets, retweets included
+SOCIALDATA_RESERVE_USD=2         # the credit a backfill leaves in the account (default 2; 0: no reserve): a Twitter task
                                  # below the watch list's priority waits 6 h once the credit is under it, as for a search
                                  # quota. The watch list (yesterday, for the candidates) still reads. The daily digest says
                                  # how many backfills wait for credit.
-TWITTER_API_IO_LOW_USD=0.3       # under it the digest asks for credit whatever is pending: two weeks of the daily watch
+SOCIALDATA_LOW_USD=0.3           # under it the digest asks for credit whatever is pending: about two weeks of the daily watch
 
 # Search providers — assembled into a chain (tried in this order; whichever key is set is added).
 # Priority: Serper > Brave > SerpAPI. Each is optional; at least one must be set.

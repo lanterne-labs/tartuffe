@@ -132,31 +132,6 @@ func TestAggregateResult(t *testing.T) {
 	}
 }
 
-func TestMapTweet(t *testing.T) {
-	t.Run("regular tweet", func(t *testing.T) {
-		apiTweet := twitterAPIIOTweet{
-			ID:        "123",
-			Text:      "Hello",
-			URL:       "https://x.com/user/status/123",
-			CreatedAt: "2026-01-15T14:30:00.000Z",
-			Lang:      "en",
-			Author: twitterAPIIOAuthor{
-				UserName: "test_user",
-				Name:     "Test User",
-			},
-			RetweetedTweet: nil,
-		}
-
-		tweet := mapTweet(apiTweet)
-		if tweet.IsRetweet {
-			t.Error("expected IsRetweet=false")
-		}
-		if tweet.CreatedAt == nil {
-			t.Error("expected CreatedAt to be parsed")
-		}
-	})
-}
-
 func newTestHandle() Handle {
 	return Handle{
 		ID:         1,
