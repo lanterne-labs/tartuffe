@@ -39,19 +39,19 @@ type Client struct {
 // as DoRequest counts a local call.
 func (c *Client) Chat(ctx context.Context, req ChatRequest) (string, *ChatResponse, error) {
 	r := activeRouting()
-	if rt := r.Route(req.Task); rt.Endpoint != EndpointLocal {
+	rt := r.Route(req.Task)
+	if rt.Endpoint == EndpointLocal && rt.Fallback != "" {
+		return c.localFirst(ctx, r, req, rt)
+	}
+	if rt.Endpoint != EndpointLocal {
 		start := time.Now()
 		content, resp, err := r.call(ctx, req, rt)
 		metrics.ObserveLLMRequest("chat", rt.Model, time.Since(start), err)
 		return content, resp, err
 	}
-	if req.Model == "" {
-		req.Model = c.Model
-	}
-	applyThinking(&req)
-	payload, err := json.Marshal(req)
+	payload, err := c.localPayload(req)
 	if err != nil {
-		return "", nil, fmt.Errorf("marshal chat request: %w", err)
+		return "", nil, err
 	}
 	release, err := r.acquireLocal(ctx)
 	if err != nil {
@@ -64,6 +64,25 @@ func (c *Client) Chat(ctx context.Context, req ChatRequest) (string, *ChatRespon
 	if err != nil {
 		return "", nil, err
 	}
+	return decodeLocalReply(req, body)
+}
+
+// localPayload is the body of req for the local server: the default model and
+// the thinking of the task.
+func (c *Client) localPayload(req ChatRequest) ([]byte, error) {
+	if req.Model == "" {
+		req.Model = c.Model
+	}
+	applyThinking(&req)
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal chat request: %w", err)
+	}
+	return payload, nil
+}
+
+// decodeLocalReply reads the reply body of the local server to req.
+func decodeLocalReply(req ChatRequest, body []byte) (string, *ChatResponse, error) {
 	var resp ChatResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return "", nil, fmt.Errorf("decode chat response: %w (raw: %s)", err, string(body))

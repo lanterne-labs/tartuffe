@@ -230,6 +230,9 @@ LLM_PROFILE=local                # local (default), claude-team or local-extract
 LLM_LOCAL_CONTEXT_TOKENS=14000   # the usable tokens of one slot of the local server, prompt and answer (default 14000). The
                                  # extraction rules take about 10,000 tokens: under about 18,000 a page is cut into pieces of 512
                                  # characters. 32000 (a slot of 32k) gives the pieces of 16,000 characters that Claude gets.
+LLM_LOCAL_TASKS=                 # on claude-team or local-extract: the tasks the GPU box serves first, Claude taking each call it
+                                 # cannot (default none). Only stance-assign and detect are accepted: the ones measured as good as
+                                 # Claude (localFirstAllowed, backend/llm/endpoint.go). They never go to OpenRouter.
 LLM_LOCAL_PARALLEL=1             # local-extract: how many calls go to the local server at once (default 1; its slots)
 CLAUDE_API_DAY_CAP_USD=25        # the cap of the API key per UTC day (default 25): the seats have no cap of ours,
                                  # only Anthropic's usage windows; the key stops at the cap and serves again the next day

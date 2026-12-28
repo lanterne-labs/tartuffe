@@ -40,9 +40,10 @@ const (
 )
 
 // Route says where the calls of one task go. Model and Effort are the Claude
-// settings of the call; a local route has neither. Fallback is "" or a Claude
-// endpoint that gets the call, with the same model and effort, when Endpoint
-// returns an UnavailableError (Client.Chat).
+// settings of the call; a local route without a fallback has neither.
+// Fallback is "" or a Claude endpoint that gets the call when Endpoint cannot
+// serve it (Client.Chat): on a Claude route with the same model and effort, on
+// a local route with Model and Effort.
 type Route struct {
 	Endpoint EndpointName
 	Model    string
@@ -225,6 +226,15 @@ func (s *endpointSkips) record(ctx context.Context, name EndpointName, tok skipT
 	}
 }
 
+// skipped reports whether calls to endpoint name are skipped now. It lets no
+// probe through (try does).
+func (s *endpointSkips) skipped(name EndpointName) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sk := s.m[name]
+	return sk != nil && (sk.probing || time.Now().Before(sk.until))
+}
+
 // release frees the probe slot of tok, when its skip still exists.
 func (s *endpointSkips) release(name EndpointName, tok skipToken) {
 	s.mu.Lock()
@@ -277,18 +287,21 @@ func (r *Routing) validate() error {
 	return nil
 }
 
-// validateRoute checks rt. A local route has no fallback: the local endpoint
-// has its own failover to OpenRouter. A Claude route has no local fallback:
+// validateRoute checks rt. A local route has no model and no effort, unless a
+// Claude endpoint is its fallback: they are the settings of that fallback. A
+// local route without one keeps its own failover to OpenRouter. A Claude route
+// has no local fallback:
 // a prompt sized for Claude can be too large for the context of the local
 // model.
 func (r *Routing) validateRoute(rt Route) error {
 	if rt.Endpoint == EndpointLocal {
-		if rt.Model != "" || rt.Effort != "" || rt.Fallback != "" {
-			return errors.New("a local route has no model, no effort and no fallback")
+		if rt.Fallback == "" {
+			if rt.Model != "" || rt.Effort != "" {
+				return errors.New("a local route without a fallback has no model and no effort")
+			}
+			return nil
 		}
-		return nil
-	}
-	if err := r.validateClaudeEndpoint(rt.Endpoint); err != nil {
+	} else if err := r.validateClaudeEndpoint(rt.Endpoint); err != nil {
 		return err
 	}
 	if rt.Fallback != "" {
@@ -390,7 +403,7 @@ func (r *Routing) String() string {
 }
 
 func (rt Route) String() string {
-	if rt.Endpoint == EndpointLocal {
+	if rt.Endpoint == EndpointLocal && rt.Fallback == "" {
 		return string(rt.Endpoint)
 	}
 	s := fmt.Sprintf("%s %s effort=%s", rt.Endpoint, rt.Model, rt.Effort)
@@ -592,7 +605,9 @@ func SeatUsages() map[string]seatreserve.Usage {
 }
 
 // UsesLocal reports whether some task of the routing is served by the local
-// endpoint (the OpenAI-compatible server with its OpenRouter fallback).
+// endpoint (the OpenAI-compatible server with its OpenRouter fallback). A local
+// route with a Claude fallback does not count: it never goes to OpenRouter and
+// finds out by itself that the box is away (localFirst).
 // On the claude-team profile no task is: the box and its fallback are not
 // probed, so that their state is never reported for calls that go to Claude.
 func (r *Routing) UsesLocal() bool {
@@ -600,7 +615,7 @@ func (r *Routing) UsesLocal() bool {
 		return true
 	}
 	for _, rt := range r.Tasks {
-		if rt.Endpoint == EndpointLocal {
+		if rt.Endpoint == EndpointLocal && rt.Fallback == "" {
 			return true
 		}
 	}
@@ -616,7 +631,18 @@ func ActiveRoutingUsesLocal() bool { return activeRouting().UsesLocal() }
 // tasks is unavailable.
 func ExtractionApart() bool {
 	r := activeRouting()
-	return r != nil && r.Route(TaskExtract).Endpoint != r.Route(TaskStanceAssign).Endpoint
+	return r != nil && r.Route(TaskExtract).last() != r.Route(TaskStanceAssign).last()
+}
+
+// last is the endpoint that must be able to serve for a call on rt never to
+// fail for want of one: the fallback of a local route, else its endpoint. (A
+// Claude route falls back from the seats to the API, which has a daily cap:
+// there the seats count.)
+func (rt Route) last() EndpointName {
+	if rt.Endpoint == EndpointLocal && rt.Fallback != "" {
+		return rt.Fallback
+	}
+	return rt.Endpoint
 }
 
 // SetRouting makes r the routing of every Client.Chat call of the process
@@ -667,6 +693,47 @@ var claudeTeamOpusTasks = []Task{TaskOccurrence, TaskDedupBatch, TaskEntityDedup
 // tweets (2026-12-27): of the facts of Muse Glimmer 1.5 30B, 94 % were usable
 // (Sonnet 98 %) with as many serious errors as Sonnet (1).
 var localExtractTasks = []Task{TaskExtract, TaskGround}
+
+// localFirstEnv lists the tasks that the GPU box serves first on a Claude
+// profile, comma-separated; Claude takes the calls the box cannot serve. Empty
+// (the default): none.
+const localFirstEnv = "LLM_LOCAL_TASKS"
+
+// localFirstAllowed are the tasks localFirstEnv may name: those where Muse
+// Glimmer 1.5 30B was as good as Claude on production data (2026-12-28). Topic
+// of a fact, 150 facts: 5 and 4 clear errors in two runs, Claude 5 and 4.
+// Detection with the Opus verifier behind it, 60 reviewed pairs: 23 of 30 real
+// ones kept, Claude 23 and 22; 10 of 30 false ones, Claude 8 and 10 (one run).
+// Not allowed, because it was worse: labels and summaries (9 of 40 with a fault,
+// Claude 4), the verifier, the audit and the grouping gate.
+var localFirstAllowed = map[Task]bool{TaskStanceAssign: true, TaskDetect: true}
+
+// applyLocalFirst puts the local endpoint in front of the Claude route of each
+// task of spec.
+func (r *Routing) applyLocalFirst(spec string) error {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil
+	}
+	if r.Default.Endpoint == EndpointLocal {
+		return errors.New("the profile already sends every task to the local endpoint")
+	}
+	tasks, err := ParseTasks(spec)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if !localFirstAllowed[task] {
+			return fmt.Errorf("task %q must stay on Claude (see localFirstAllowed)", task)
+		}
+		rt := r.Route(task)
+		if rt.Endpoint == EndpointLocal {
+			continue // named twice
+		}
+		r.Tasks[task] = Route{Endpoint: EndpointLocal, Model: rt.Model, Effort: rt.Effort, Fallback: rt.Endpoint}
+	}
+	return nil
+}
 
 // profileRouting builds the routing of a profile, with the endpoints that it
 // needs:
@@ -782,6 +849,9 @@ func InstallProfileFromEnv() (string, error) {
 	r, err := profileRouting(profile)
 	if err != nil {
 		return "", err
+	}
+	if err := r.applyLocalFirst(os.Getenv(localFirstEnv)); err != nil {
+		return "", fmt.Errorf("%s: %w", localFirstEnv, err)
 	}
 	if _, err := SetRouting(r); err != nil {
 		return "", fmt.Errorf("LLM_PROFILE %s: %w", profile, err)

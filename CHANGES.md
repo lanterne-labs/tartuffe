@@ -2,6 +2,14 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-28: The GPU box can choose topics and find contradictions, with Claude behind it
+
+- **What.** `LLM_LOCAL_TASKS=stance-assign,detect` sends these two tasks to the GPU box first, on the profiles `claude-team` and `local-extract`. Not set, nothing changes. When the box is away, refuses a request or gives an empty or cut reply, Claude takes the call with the settings it had before (`backend/llm/local_first.go`). After an outage (two failed tries) the calls skip the box for 15 minutes, then one call tries it again. They never go to OpenRouter, whose model was not measured. Any other task in the list is refused at the start.
+- **Measure.** Muse Glimmer 1.5 30B (IQ3_XXS, 32k) against the Claude models of production, on production data, the differences judged without the name of the model. Topic of a fact, 150 facts: 5 and 4 clear errors in two runs, Claude 5 and 4. Detection with the Opus verifier after it: 23 of 30 pairs reviewed as real kept (Claude 23 and 22), 10 of 30 reviewed as false (Claude 8 and 10), no hit on 200 random pairs. Claude had found the reviewed pairs first, and Muse ran the detection once.
+- **What stays on Claude.** Labels and summaries: a fault in 9 of 40 topics, Claude 4. Verifier golden: 135 of 153, Claude 149. Audit golden: 133 of 149, Claude 144, and 5 of 28 real contradictions removed, Claude none. Grouping: 7 % wrong groups, Opus 1 %.
+- **To know.** The detector sends one pair per call for a task of the box, also in the calls Claude takes during an outage: they then cost more than the four pairs per call of `claude-team`. A call takes about 4 seconds, one at a time (`LLM_LOCAL_PARALLEL`).
+- **Before turning it on.** The CPU of the box passed 88 °C three times in ten minutes under these calls: fix its cooling, then run the detection comparison a second time.
+
 ## 2026-12-27: On local-extract, facts are stored while Claude is unavailable
 
 - **Why.** A new fact of a candidate needs Claude for its grouping and its stance. While the seats were at their limit the fact was rolled back, its document extracted again later, and the worker claimed no task until the reset, although the GPU box could extract.
