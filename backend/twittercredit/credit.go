@@ -1,7 +1,7 @@
-// Package twittercredit reads the prepaid credit of the twitterapi.io account
+// Package twittercredit reads the prepaid credit of the SocialData account
 // and keeps a reserve of it. The account pays the daily watch of the
 // candidates' tweets, the backfills and the searches of other tools that use
-// the same key: on 2026-12-12 a backfill of 105 000 tweets emptied it, and
+// the same key: on 2026-12-12, on twitterapi.io, a backfill of 105 000 tweets emptied it, and
 // every search was refused (402) until someone added credit. A backfill now
 // waits once the credit is at the reserve, and the daily digest says so.
 package twittercredit
@@ -9,6 +9,7 @@ package twittercredit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,12 +24,9 @@ import (
 )
 
 const (
-	infoURL = "https://api.twitterapi.io/oapi/my/info"
-	// creditsPerUSD is the price of twitterapi.io's credits: 100 000 for one
-	// dollar (a tweet read costs 15).
-	creditsPerUSD = 100_000
+	infoURL = "https://api.socialdata.tools/user/balance"
 	// DefaultReserveUSD is the credit a backfill leaves in the account: at
-	// 15 credits a tweet, 13 000 tweets, three months of the daily watch.
+	// 0.0002 USD a tweet, 10 000 tweets, two months or more of the daily watch.
 	DefaultReserveUSD = 2.0
 	// DefaultLowUSD is the credit under which the daily watch itself has two
 	// weeks left: the digest asks for credit whatever is pending.
@@ -47,9 +45,9 @@ type BalanceError struct {
 
 func (e *BalanceError) Error() string {
 	if e.Status != 0 {
-		return fmt.Sprintf("twitterapi.io credit: status %d: %v", e.Status, e.Err)
+		return fmt.Sprintf("SocialData credit: status %d: %v", e.Status, e.Err)
 	}
-	return fmt.Sprintf("twitterapi.io credit: %v", e.Err)
+	return fmt.Sprintf("SocialData credit: %v", e.Err)
 }
 
 func (e *BalanceError) Unwrap() error { return e.Err }
@@ -62,12 +60,12 @@ type ReserveError struct {
 }
 
 func (e *ReserveError) Error() string {
-	return fmt.Sprintf("twitterapi.io credit at its reserve: %.2f USD left, %.2f USD kept for the daily watch", e.USD, e.ReserveUSD)
+	return fmt.Sprintf("SocialData credit at its reserve: %.2f USD left, %.2f USD kept for the daily watch", e.USD, e.ReserveUSD)
 }
 
 func (e *ReserveError) Unwrap() error { return search.ErrQuota }
 
-// Account is the twitterapi.io account of one API key.
+// Account is the SocialData account of one API key.
 type Account struct {
 	key    string
 	url    string
@@ -79,13 +77,14 @@ type Account struct {
 	usd float64
 }
 
-// FromEnv is the account of TWITTER_API_IO_KEY; nil when it is not set.
+// FromEnv is the account of SOCIALDATA_API_KEY; nil when it is not set.
 func FromEnv() *Account {
-	key := os.Getenv("TWITTER_API_IO_KEY")
+	key := os.Getenv("SOCIALDATA_API_KEY")
 	if key == "" {
 		return nil
 	}
-	return &Account{key: key, url: infoURL, client: &http.Client{Timeout: 15 * time.Second}, now: time.Now}
+	return &Account{key: key, url: infoURL, client: &http.Client{Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now}
 }
 
 // USD is the credit left, in dollars. A reading is reused for a minute.
@@ -99,7 +98,7 @@ func (a *Account) USD(ctx context.Context) (float64, error) {
 	if err != nil {
 		return 0, &BalanceError{Err: err}
 	}
-	req.Header.Set("X-API-Key", a.key)
+	req.Header.Set("Authorization", "Bearer "+a.key)
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return 0, &BalanceError{Err: err}
@@ -112,22 +111,17 @@ func (a *Account) USD(ctx context.Context) (float64, error) {
 	if resp.StatusCode != http.StatusOK {
 		return 0, &BalanceError{Status: resp.StatusCode, Err: fmt.Errorf("%.200s", body)}
 	}
-	// Both counts are required: an answer without them is not a credit of 0.
+	// The balance is required: an answer without it is not a credit of 0.
 	var info struct {
-		Recharge *float64 `json:"recharge_credits"`
-		Bonus    *float64 `json:"total_bonus_credits"`
+		USD *float64 `json:"balance_usd"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return 0, &BalanceError{Status: resp.StatusCode, Err: err}
 	}
-	if info.Recharge == nil {
-		return 0, &BalanceError{Status: resp.StatusCode, Err: fmt.Errorf("no recharge_credits in %.200s", body)}
+	if info.USD == nil {
+		return 0, &BalanceError{Status: resp.StatusCode, Err: fmt.Errorf("no balance_usd in %.200s", body)}
 	}
-	credits := *info.Recharge
-	if info.Bonus != nil {
-		credits += *info.Bonus
-	}
-	a.usd, a.at = credits/creditsPerUSD, a.now()
+	a.usd, a.at = *info.USD, a.now()
 	return a.usd, nil
 }
 
@@ -139,15 +133,15 @@ type Reserve struct {
 	USD, LowUSD float64
 }
 
-// ReserveFromEnv is the reserve of the account of TWITTER_API_IO_KEY (nil
-// without the key): TWITTER_API_IO_RESERVE_USD (default 2; 0: no reserve) and
-// TWITTER_API_IO_LOW_USD (default 0.3).
+// ReserveFromEnv is the reserve of the account of SOCIALDATA_API_KEY (nil
+// without the key): SOCIALDATA_RESERVE_USD (default 2; 0: no reserve) and
+// SOCIALDATA_LOW_USD (default 0.3).
 func ReserveFromEnv() *Reserve {
 	a := FromEnv()
 	if a == nil {
 		return nil
 	}
-	return &Reserve{Account: a, USD: usdEnv("TWITTER_API_IO_RESERVE_USD", DefaultReserveUSD), LowUSD: usdEnv("TWITTER_API_IO_LOW_USD", DefaultLowUSD)}
+	return &Reserve{Account: a, USD: usdEnv("SOCIALDATA_RESERVE_USD", DefaultReserveUSD), LowUSD: usdEnv("SOCIALDATA_LOW_USD", DefaultLowUSD)}
 }
 
 func usdEnv(name string, fallback float64) float64 {
@@ -188,14 +182,21 @@ func (r *Reserve) Attention(ctx context.Context, waiting int) (string, error) {
 		return "", nil
 	}
 	usd, err := r.Account.USD(ctx)
+	var refused *BalanceError
+	if errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 && refused.Status != http.StatusTooManyRequests {
+		// The key is refused or the service closed: nobody saw it for nine
+		// days when twitterapi.io did.
+		return fmt.Sprintf("la source de tweets SocialData nous refuse (statut %d)", refused.Status), nil
+	}
 	if err != nil {
-		return "", err
+		log.Warn().Err(err).Msg("twittercredit: the credit was not read")
+		return "le crédit SocialData n'a pas pu être lu : la source de tweets ne répond peut-être plus", nil
 	}
 	switch {
 	case usd < r.LowUSD:
-		return fmt.Sprintf("crédit twitterapi.io presque épuisé : %s $", amount(usd)), nil
+		return fmt.Sprintf("crédit SocialData presque épuisé : %s $", amount(usd)), nil
 	case usd < r.USD && waiting > 0:
-		return fmt.Sprintf("%d collecte(s) Twitter attendent du crédit twitterapi.io (%s $ restants, réserve %s $)", waiting, amount(usd), amount(r.USD)), nil
+		return fmt.Sprintf("%d collecte(s) Twitter attendent du crédit SocialData (%s $ restants, réserve %s $)", waiting, amount(usd), amount(r.USD)), nil
 	}
 	return "", nil
 }

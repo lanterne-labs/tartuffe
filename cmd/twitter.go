@@ -83,7 +83,7 @@ var twitterRedateCmd = &cobra.Command{
 	Short: "Move every tweet fact to the tweet that holds its quote (URL and date)",
 	Long: `Until 2026-10-30 the facts of a batch of tweets all carried the profile URL
 and the date of the batch's first tweet. This fetches again, by id, the text of
-the tweets deleted at extraction (twitterapi.io, TWITTER_API_IO_KEY), stores it,
+the tweets deleted at extraction (SocialData, SOCIALDATA_API_KEY), stores it,
 and matches each tweet fact to its tweet by its quote. Without --apply it only
 reports; --output writes the facts no tweet holds as JSONL.`,
 	RunE: runTwitterRedate,
@@ -288,7 +288,7 @@ func runTwitterFetch(cmd *cobra.Command, args []string) error {
 	// components a full run gets from the shared container.
 	var provider *twitter.Provider
 	if dryRun {
-		fetcher, err := twitter.NewTwitterAPIIOFetcherFromEnv()
+		fetcher, err := twitter.NewSocialDataFromEnv()
 		if err != nil {
 			return fmt.Errorf("failed to initialize twitter fetcher: %w", err)
 		}
@@ -464,7 +464,7 @@ func runTwitterRedate(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 	defer storer.Close()
-	fetcher, err := twitter.NewTwitterAPIIOFetcherFromEnv()
+	fetcher, err := twitter.NewSocialDataFromEnv()
 	if err != nil {
 		return err
 	}

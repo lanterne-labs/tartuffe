@@ -2,6 +2,12 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-28: The tweets come from SocialData
+
+- **State found.** twitterapi.io, the only source of tweets, closed for good on 2026-12-19 (HTTP 410). Every collection failed after that and no tweet came in; the digest did not name the cause, because its credit line leaves out a balance it cannot read.
+- **What.** `twitter.SocialData` (`SOCIALDATA_API_KEY`) reads the tweets, the profiles of the handle discovery and the tweets by id of `twitter redate`. The credit reserve of the backfills follows its account (`SOCIALDATA_RESERVE_USD`, `SOCIALDATA_LOW_USD`), and the digest says when SocialData refuses us. The `TWITTER_API_IO_*` variables are no longer read.
+- **To know.** SocialData is unofficial and can close the same way. A search goes on with `max_id` when X gives no more cursors, and ends on a page that brings nothing new: the last page can still carry a cursor. A page that fails fails the search, since a short list would be logged as the whole range. A service that is closed or refuses the key makes the task wait, not fail, and the digest says so after 3 hours. A search that brings more than 20 tweets out of its dates stops with a `RangeError`: without it, a service that ignores the dates would be paid for whole timelines. Retweets are in the answers and are paid for.
+
 ## 2026-12-27: On local-extract, facts are stored while Claude is unavailable
 
 - **Why.** A new fact of a candidate needs Claude for its grouping and its stance. While the seats were at their limit the fact was rolled back, its document extracted again later, and the worker claimed no task until the reset, although the GPU box could extract.
