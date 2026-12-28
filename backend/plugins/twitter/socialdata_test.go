@@ -90,6 +90,68 @@ func TestRefusalsWait(t *testing.T) {
 	}
 }
 
+// TestSearchStopsOutOfTheRange: a service that ignores the dates is not paid
+// for the whole timeline, with a cursor, without one, or with ids that are not
+// numbers.
+func TestSearchStopsOutOfTheRange(t *testing.T) {
+	for name, c := range map[string]struct{ id, next string }{
+		"cursor": {"%d", `"c"`}, "max_id": {"%d", "null"}, "ids that are not numbers": {"x%d", `"c"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := 1 << 30
+			s := &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, _ *http.Request) {
+				n--
+				_, _ = fmt.Fprintf(w, `{"next_cursor":%s,"tweets":[{"id_str":"`+c.id+`","tweet_created_at":"2020-01-01T10:00:00.000000Z","full_text":"old"}]}`, c.next, n)
+			})}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, err := s.FetchTweets(ctx, "from:x", FetchOptions{DateFrom: day(24), DateTo: day(25)})
+			var re *RangeError
+			require.ErrorAs(t, err, &re)
+			assert.Equal(t, maxStrays+1, 1<<30-n, "one request for each stray tweet")
+		})
+	}
+}
+
+// TestAnswerWithoutTweets: a 200 that holds no list, or a tweet without its
+// id, is not an empty range.
+func TestAnswerWithoutTweets(t *testing.T) {
+	for _, body := range []string{`{}`, `null`, `{"tweets":null}`, `{"status":"error","message":"busy"}`, `{"tweets":[{"full_text":"a"}]}`} {
+		s := &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, body) })}
+		_, err := s.FetchTweets(context.Background(), "from:x", FetchOptions{})
+		var ae *AnswerError
+		require.ErrorAs(t, err, &ae, body)
+	}
+}
+
+// TestOutageLine: the digest speaks after three hours without a served search,
+// whatever the cause, and stops at the first one that is served.
+func TestOutageLine(t *testing.T) {
+	t.Cleanup(func() { noteSearch(nil, time.Time{}) })
+	noteSearch(nil, *day(24))
+	assert.Empty(t, OutageLine(*day(25)))
+	noteSearch(fmt.Errorf("page: %w", search.ErrUnavailable), *day(24))
+	noteSearch(fmt.Errorf("page: %w", search.ErrUnavailable), day(24).Add(9*time.Hour))
+	assert.Empty(t, OutageLine(day(24).Add(2*time.Hour)))
+	assert.Equal(t, "la source de tweets SocialData ne répond plus depuis 24 h", OutageLine(*day(25)))
+	noteSearch(nil, *day(25))
+	assert.Empty(t, OutageLine(*day(26)))
+}
+
+// TestNoRedirect: the key does not follow a redirect.
+func TestNoRedirect(t *testing.T) {
+	followed := false
+	c := testAPI(t, "SocialData", func(w http.ResponseWriter, r *http.Request) {
+		if followed = r.URL.Path == "/other"; !followed {
+			http.Redirect(w, r, "/other", http.StatusFound)
+		}
+	})
+	c.client.CheckRedirect = newAPIClient("SocialData", "k", "").client.CheckRedirect
+	_, err := (&SocialData{api: c}).FetchTweets(context.Background(), "from:x", FetchOptions{})
+	require.Error(t, err)
+	assert.False(t, followed)
+}
+
 // TestLookup: the ids go in one call, and a missing tweet is only absent.
 func TestLookup(t *testing.T) {
 	s := &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, r *http.Request) {

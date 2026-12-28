@@ -112,9 +112,9 @@ func TestAttention(t *testing.T) {
 	assert.Empty(t, line)
 
 	down, _ := account(t, 500, `oops`)
-	_, err = (&Reserve{Account: down, USD: 2, LowUSD: 0.3}).Attention(ctx, 1)
-	var be *BalanceError
-	require.ErrorAs(t, err, &be)
+	line, err = (&Reserve{Account: down, USD: 2, LowUSD: 0.3}).Attention(ctx, 1)
+	require.NoError(t, err)
+	assert.Contains(t, line, "n'a pas pu être lu", "a service that is down is not silent")
 
 	closed, _ := account(t, 410, `{"error":"service_discontinued"}`)
 	line, err = (&Reserve{Account: closed, USD: 2, LowUSD: 0.3}).Attention(ctx, 0)

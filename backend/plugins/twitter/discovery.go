@@ -307,7 +307,7 @@ func (dc *discoverer) discover(ctx context.Context, person core.PersonRecord, op
 	// Hard guardrail: never link a handle without a live Twitter bio
 	// confirming it. The LLM can be tricked by SERP-adjacent results when
 	// no bio is available (Alexey Meshkov → @ambrusfrance was linked when
-	// TwitterAPI.io was 402'd and UserInfo was nil for all candidates).
+	// the profile service was 402'd and UserInfo was nil for all candidates).
 	// Without a bio, prefer "no link" — the next discovery run retries
 	// once the API is healthy.
 	if !handleConfirmedByBio(confirmedHandle, candidates) {
@@ -358,7 +358,7 @@ func askHandle(ctx context.Context, client *llm.Client, personName string, resul
 }
 
 // handleConfirmedByBio is the deterministic post-LLM guardrail: a handle is
-// linkable only when a live bio from TwitterAPI.io was fetched for it, since
+// linkable only when a live bio from SocialData was fetched for it, since
 // that bio is the LLM's only way to falsify a SERP-adjacent false positive.
 // A handle absent from the candidate list is an LLM hallucination.
 func handleConfirmedByBio(handle string, candidates []candidate) bool {

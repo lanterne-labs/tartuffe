@@ -72,8 +72,14 @@ func (s *SocialData) FetchTweets(ctx context.Context, query string, opts FetchOp
 		if err := s.api.call(ctx, http.MethodGet, "/twitter/search?"+params.Encode(), nil, &answer); err != nil {
 			return searchPage{}, err
 		}
+		if answer.Tweets == nil {
+			return searchPage{}, &AnswerError{Service: s.api.name, Missing: "tweets"}
+		}
 		page := searchPage{next: answer.Next}
 		for _, t := range answer.Tweets {
+			if t.ID == "" {
+				return searchPage{}, &AnswerError{Service: s.api.name, Missing: "id_str"}
+			}
 			page.tweets = append(page.tweets, t.tweet())
 		}
 		return page, nil
@@ -114,6 +120,9 @@ func (s *SocialData) lookup(ctx context.Context, ids []string) ([]Tweet, error) 
 	}
 	if err := s.api.call(ctx, http.MethodPost, "/twitter/tweets-by-ids", payload, &answer); err != nil {
 		return nil, fmt.Errorf("tweet lookup: %w", err)
+	}
+	if answer.Tweets == nil {
+		return nil, fmt.Errorf("tweet lookup: %w", &AnswerError{Service: s.api.name, Missing: "tweets"})
 	}
 	out := make([]Tweet, 0, len(answer.Tweets))
 	for _, t := range answer.Tweets {

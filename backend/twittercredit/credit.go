@@ -83,7 +83,8 @@ func FromEnv() *Account {
 	if key == "" {
 		return nil
 	}
-	return &Account{key: key, url: infoURL, client: &http.Client{Timeout: 15 * time.Second}, now: time.Now}
+	return &Account{key: key, url: infoURL, client: &http.Client{Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now}
 }
 
 // USD is the credit left, in dollars. A reading is reused for a minute.
@@ -188,7 +189,8 @@ func (r *Reserve) Attention(ctx context.Context, waiting int) (string, error) {
 		return fmt.Sprintf("la source de tweets SocialData nous refuse (statut %d)", refused.Status), nil
 	}
 	if err != nil {
-		return "", err
+		log.Warn().Err(err).Msg("twittercredit: the credit was not read")
+		return "le crédit SocialData n'a pas pu être lu : la source de tweets ne répond peut-être plus", nil
 	}
 	switch {
 	case usd < r.LowUSD:

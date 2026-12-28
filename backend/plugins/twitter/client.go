@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"digital-mirror/backend/search"
@@ -22,6 +23,11 @@ const (
 	defaultPageDelay = 500 * time.Millisecond
 	// maxAnswerBytes bounds an answer read in memory.
 	maxAnswerBytes = 16 << 20
+	// maxStrays is how many tweets out of the asked range a search accepts: each
+	// one is paid for, and more mean that the service ignores the range.
+	maxStrays = 20
+	// outageAfter is the outage the digest speaks of; a shorter one passes alone.
+	outageAfter = 3 * time.Hour
 )
 
 // searchRetryDelays are the waits before each new try of a request the
@@ -30,6 +36,54 @@ var searchRetryDelays = []time.Duration{3 * time.Second, 10 * time.Second, 20 * 
 
 // errNotFound is a 404 of a service.
 var errNotFound = errors.New("not found")
+
+// RangeError is a search whose answers are not in the asked range. The search
+// stops there: it would read, and pay for, the whole timeline of the account.
+type RangeError struct {
+	Service string
+	Strays  int // tweets read out of the range
+}
+
+func (e *RangeError) Error() string {
+	return fmt.Sprintf("%s ignores the dates of the search: %d tweets out of the range", e.Service, e.Strays)
+}
+
+// AnswerError is an answer that is served (200) without what was asked: it
+// says nothing about the range, which must not be recorded as read.
+type AnswerError struct{ Service, Missing string }
+
+func (e *AnswerError) Error() string {
+	return fmt.Sprintf("%s: answer without %s", e.Service, e.Missing)
+}
+
+// outage is when the service stopped serving our searches; zero while it
+// serves them. Every client of the process writes it, and the digest reads it.
+var outage struct {
+	sync.Mutex
+	since time.Time
+}
+
+func noteSearch(err error, now time.Time) {
+	outage.Lock()
+	defer outage.Unlock()
+	switch {
+	case err == nil:
+		outage.since = time.Time{}
+	case errors.Is(err, search.ErrUnavailable) && outage.since.IsZero():
+		outage.since = now
+	}
+}
+
+// OutageLine is the line of the daily digest when no search was served for
+// outageAfter: the tasks wait without failing, so nothing else says it.
+func OutageLine(now time.Time) string {
+	outage.Lock()
+	defer outage.Unlock()
+	if outage.since.IsZero() || now.Sub(outage.since) < outageAfter {
+		return ""
+	}
+	return fmt.Sprintf("la source de tweets SocialData ne répond plus depuis %d h", int(now.Sub(outage.since).Hours()))
+}
 
 // apiClient makes the requests to the service.
 type apiClient struct {
@@ -45,9 +99,12 @@ type apiClient struct {
 }
 
 func newAPIClient(name, apiKey, baseURL string) apiClient {
-	return apiClient{name: name, apiKey: apiKey, client: &http.Client{Timeout: httpTimeout}, baseURL: baseURL,
+	return apiClient{name: name, apiKey: apiKey, client: &http.Client{Timeout: httpTimeout, CheckRedirect: noRedirect}, baseURL: baseURL,
 		pageDelay: defaultPageDelay, retryDelays: searchRetryDelays}
 }
+
+// noRedirect keeps the key on the address it is meant for.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // call makes a request and decodes its JSON answer into out. A server error,
 // a 429 or a lost connection is tried again after each of the retry delays.
@@ -130,7 +187,8 @@ type searchPage struct {
 // 50) or the end of the range. X may stop giving cursors before the end of a
 // long search, so a search without a cursor goes on below the oldest tweet
 // read (max_id) and ends on a page that brings nothing new. A page that fails
-// fails the search: the caller takes a short list for the whole range.
+// fails the search: the caller takes a short list for the whole range. So do
+// more than maxStrays tweets out of the range (*RangeError).
 func searchAll(ctx context.Context, name, query string, opts FetchOptions, page func(ctx context.Context, query, cursor string) (searchPage, error)) ([]Tweet, error) {
 	limit := opts.MaxTweets
 	if limit <= 0 {
@@ -146,15 +204,16 @@ func searchAll(ctx context.Context, name, query string, opts FetchOptions, page 
 
 	var all []Tweet
 	seen := make(map[string]bool)
-	asked, cursor, oldest := full, "", uint64(0)
+	asked, cursor, oldest, strays := full, "", uint64(0), 0
 	for len(all) < limit {
 		p, err := page(ctx, asked, cursor)
+		noteSearch(err, time.Now())
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch tweets page: %w", err)
 		}
 		fresh := 0
 		for _, tw := range p.tweets {
-			if tw.ID == "" || seen[tw.ID] {
+			if seen[tw.ID] {
 				continue
 			}
 			seen[tw.ID] = true
@@ -162,9 +221,14 @@ func searchAll(ctx context.Context, name, query string, opts FetchOptions, page 
 			if id := tweetNumber(tw.ID); id > 0 && (oldest == 0 || id < oldest) {
 				oldest = id
 			}
-			if inRange(tw, opts) && len(all) < limit {
+			if !inRange(tw, opts) {
+				strays++
+			} else if len(all) < limit {
 				all = append(all, tw)
 			}
+		}
+		if strays > maxStrays {
+			return nil, &RangeError{Service: name, Strays: strays}
 		}
 		if fresh == 0 {
 			break
