@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -70,6 +71,8 @@ type Routing struct {
 
 	localOnce  sync.Once
 	localSlots chan struct{} // see acquireLocal
+
+	localBadReplies atomic.Int32 // unreadable replies of the box in a row (tryLocal)
 }
 
 // fallbackSwitch names a switch of the calls of a task from an endpoint to

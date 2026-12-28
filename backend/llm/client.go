@@ -319,6 +319,11 @@ type ProviderConfig struct {
 
 // ChatRequest is the OpenAI-compatible chat completion request.
 type ChatRequest struct {
+	// Usable, when set, reports whether the caller can read an answer. It is
+	// not sent. On a local-first task Claude takes the call when it says no
+	// (localFirst); elsewhere nothing reads it.
+	Usable func(content string) bool `json:"-"`
+
 	Model          string          `json:"model"`
 	Messages       []ChatMessage   `json:"messages"`
 	Temperature    float64         `json:"temperature"`

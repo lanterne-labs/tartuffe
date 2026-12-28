@@ -85,13 +85,13 @@ func (c *Client) localPayload(req ChatRequest) ([]byte, error) {
 func decodeLocalReply(req ChatRequest, body []byte) (string, *ChatResponse, error) {
 	var resp ChatResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return "", nil, fmt.Errorf("decode chat response: %w (raw: %s)", err, string(body))
+		return "", nil, fmt.Errorf("decode chat response: %w (raw: %s)", err, outputSnippet(string(body)))
 	}
 	if resp.Error != nil {
 		return "", &resp, fmt.Errorf("chat API error: [%s] %s - %s", resp.Error.Code, resp.Error.Type, resp.Error.Message)
 	}
 	if len(resp.Choices) == 0 || resp.Choices[0].Message.Content == "" {
-		return "", &resp, fmt.Errorf("chat API returned no content (raw: %s)", string(body))
+		return "", &resp, fmt.Errorf("chat API returned no content (raw: %s)", outputSnippet(string(body)))
 	}
 	if resp.Choices[0].FinishReason == "length" {
 		// The reply hit MaxTokens: a JSON or verdict line is probably cut.
@@ -104,7 +104,7 @@ func decodeLocalReply(req ChatRequest, body []byte) (string, *ChatResponse, erro
 	if req.wantsJSON() {
 		content = StripJSONCodeFence(content)
 		if content == "" {
-			return "", &resp, fmt.Errorf("chat API returned an empty code fence (raw: %s)", string(body))
+			return "", &resp, fmt.Errorf("chat API returned an empty code fence (raw: %s)", outputSnippet(string(body)))
 		}
 	}
 	return content, &resp, nil

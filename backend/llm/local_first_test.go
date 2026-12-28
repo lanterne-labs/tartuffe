@@ -85,6 +85,7 @@ func TestLocalFirstFallsBackToClaude(t *testing.T) {
 		"request refused": {400, "context too long", 1, false},
 		"empty reply":     {200, `{"choices":[]}`, 1, false},
 		"not JSON":        {200, `oops`, 1, false},
+		"key refused":     {403, "forbidden", 1, true},
 		"cut reply":       {200, `{"choices":[{"message":{"content":"{\"a"},"finish_reason":"length"}]}`, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -117,6 +118,72 @@ func TestLocalFirstFallsBackToClaude(t *testing.T) {
 				t.Errorf("box skipped = %v, want %v", got, tc.skips)
 			}
 		})
+	}
+}
+
+// Three unreadable replies in a row are an outage: a login page answers 200.
+func TestLocalFirstSkipsABoxOfBadReplies(t *testing.T) {
+	var calls atomic.Int32
+	c, r := localFirstClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 3 { // a good reply in between starts the count again
+			fmt.Fprint(w, boxReply)
+			return
+		}
+		fmt.Fprint(w, "<html>Sign in</html>")
+	})
+	for range 8 {
+		if got, _, err := c.Chat(context.Background(), assignReq()); err != nil || got == "" {
+			t.Fatalf("got %q %v", got, err)
+		}
+	}
+	if n := calls.Load(); n != 6 {
+		t.Errorf("%d calls reached the box, want 6: two bad, one good, three bad, then none", n)
+	}
+	// A probe that gets a login page renews the skip at once.
+	r.skips.mu.Lock()
+	r.skips.m[EndpointLocal].until = time.Now().Add(-time.Second)
+	r.skips.mu.Unlock()
+	if _, _, err := c.Chat(context.Background(), assignReq()); err != nil {
+		t.Fatal(err)
+	}
+	if !r.skips.skipped(EndpointLocal) {
+		t.Error("a bad reply to the probe must renew the skip")
+	}
+}
+
+// A call that waits too long for its turn goes to Claude; a busy box is not away.
+func TestLocalFirstWaitsNotForLong(t *testing.T) {
+	prev := localFirstWait
+	localFirstWait = 10 * time.Millisecond
+	t.Cleanup(func() { localFirstWait = prev })
+	c, r := localFirstClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, boxReply) })
+	release, err := r.acquireLocal(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := c.Chat(context.Background(), assignReq()); err != nil || got == "box" {
+		t.Fatalf("no slot: %q %v, want Claude", got, err)
+	}
+	release()
+	if got, _, err := c.Chat(context.Background(), assignReq()); err != nil || got != "box" {
+		t.Fatalf("slot free: %q %v, want the box", got, err)
+	}
+}
+
+// Claude takes a complete reply the caller cannot read; the box still serves.
+func TestLocalFirstUnusableContent(t *testing.T) {
+	c, r := localFirstClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, boxReply) })
+	notBox := assignReq()
+	notBox.Usable = func(s string) bool { return s != "box" }
+	wantsJSON := assignReq()
+	wantsJSON.ResponseFormat = &ResponseFormat{Type: "json_object"}
+	for name, req := range map[string]ChatRequest{"caller": notBox, "not JSON": wantsJSON} {
+		if got, _, err := c.Chat(context.Background(), req); err != nil || got == "box" {
+			t.Errorf("%s: %q %v, want Claude", name, got, err)
+		}
+	}
+	if r.skips.skipped(EndpointLocal) {
+		t.Error("the box answered: it is not away")
 	}
 }
 
