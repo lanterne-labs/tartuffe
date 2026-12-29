@@ -76,8 +76,8 @@ var liveMediaHandles = []string{
 
 // ownSurnames are the surnames that name their candidate alone. Any other
 // candidate is searched by full name: the press also writes about Yvan Attal,
-// Florence Arthaud, André Glucksmann and the other Le Pens.
-var ownSurnames = []string{"melenchon", "dupont-aignan", "bardella", "retailleau", "zemmour", "lisnard", "tondelier", "asselineau", "villepin"}
+// Florence Arthaud, Marie de Villepin and the other Le Pens.
+var ownSurnames = []string{"melenchon", "dupont-aignan", "bardella", "retailleau", "lisnard", "tondelier"}
 
 // handleShape is what X accepts as an account name: anything else would change
 // the query.
@@ -107,9 +107,16 @@ type Live struct {
 
 	lastMedia time.Time
 
-	mu           sync.Mutex
-	failing      error
-	failingSince time.Time
+	mu sync.Mutex
+	// failing is by kind of search: the media are not read each time, and a
+	// reading without them says nothing about theirs.
+	failing map[string]liveFailure
+}
+
+// liveFailure is the last error of a kind of search, and when it began to fail.
+type liveFailure struct {
+	err   error
+	since time.Time
 }
 
 // LiveFromEnv is the reading of SOCIALDATA_API_KEY; nil without the key or
@@ -153,7 +160,6 @@ func (l *Live) Run(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			l.note(err)
 			if err != nil {
 				log.Warn().Err(err).Msg("twitter: live reading failed; the next one starts from the same tweet")
 			}
@@ -166,36 +172,53 @@ func (l *Live) Run(ctx context.Context) {
 	}
 }
 
-func (l *Live) note(err error) {
+func (l *Live) note(kind string, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err != nil && l.failing == nil {
-		l.failingSince = l.now()
+	if err == nil {
+		delete(l.failing, kind)
+		return
 	}
-	l.failing = err
+	f, already := l.failing[kind]
+	if !already {
+		f.since = l.now()
+	}
+	f.err = err
+	if l.failing == nil {
+		l.failing = make(map[string]liveFailure)
+	}
+	l.failing[kind] = f
 }
 
-// Line is the line of the daily digest: empty while the reading works.
+// Line is the line of the daily digest: empty while the reading works. The
+// candidates' accounts come before the media.
 func (l *Live) Line(now time.Time) string {
 	if l == nil {
 		return ""
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if s := l.failing[liveCandidate].line(now, "la lecture rapide des tweets"); s != "" {
+		return s
+	}
+	return l.failing[liveMedia].line(now, "la lecture rapide des tweets des médias")
+}
+
+func (f liveFailure) line(now time.Time, what string) string {
 	var limit *LimitError
 	switch {
-	case l.failing == nil:
+	case f.err == nil:
 		return ""
-	case errors.As(l.failing, &limit) && limit.Media:
+	case errors.As(f.err, &limit) && limit.Media:
 		return "lecture rapide des tweets des médias en pause : leur part de la limite du mois est atteinte"
-	case errors.As(l.failing, &limit):
+	case errors.As(f.err, &limit):
 		return fmt.Sprintf("lecture rapide des tweets en pause : limite du mois atteinte (%s $)", strings.Replace(fmt.Sprintf("%.2f", limit.LimitUSD), ".", ",", 1))
-	case errors.Is(l.failing, search.ErrQuota):
+	case errors.Is(f.err, search.ErrQuota):
 		return "lecture rapide des tweets en pause : le crédit SocialData est à sa réserve"
-	case now.Sub(l.failingSince) < outageAfter || OutageLine(now) != "":
+	case now.Sub(f.since) < outageAfter || OutageLine(now) != "":
 		return "" // OutageLine says it already
 	}
-	return fmt.Sprintf("la lecture rapide des tweets échoue depuis %d h", int(now.Sub(l.failingSince).Hours()))
+	return fmt.Sprintf("%s échoue depuis %d h", what, int(now.Sub(f.since).Hours()))
 }
 
 // liveSearch is one search: key names its mark.
@@ -204,14 +227,32 @@ type liveSearch struct{ key, kind, terms string }
 // Pass reads what is new once. A search that fails does not stop the others,
 // unless the limit, the credit or an outage stops them all.
 func (l *Live) Pass(ctx context.Context) error {
+	failed, err := l.pass(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		l.note(liveCandidate, err)
+		return err
+	}
+	var all []error
+	for kind, errs := range failed {
+		l.note(kind, errors.Join(errs...))
+		all = append(all, errs...)
+	}
+	return errors.Join(all...)
+}
+
+// pass is the errors of each kind of search that it ran, or why it ran none.
+func (l *Live) pass(ctx context.Context) (map[string][]error, error) {
 	if l.gate != nil {
 		if err := l.gate(ctx); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	people, err := l.store.Candidates(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	people = withSafeHandles(people)
 	searches := candidateSearches(people)
@@ -219,15 +260,16 @@ func (l *Live) Pass(ctx context.Context) error {
 		searches = append(searches, mediaSearches(l.media, people)...)
 		l.lastMedia = now
 	}
-	var failed []error
+	failed := make(map[string][]error)
 	unserved := 0
 	for _, s := range searches {
 		err := l.read(ctx, s, people)
 		if err == nil {
 			unserved = 0
+			failed[s.kind] = append(failed[s.kind], nil) // errors.Join drops it
 			continue
 		}
-		failed = append(failed, err)
+		failed[s.kind] = append(failed[s.kind], err)
 		if errors.Is(err, search.ErrUnavailable) {
 			unserved++
 		}
@@ -236,7 +278,7 @@ func (l *Live) Pass(ctx context.Context) error {
 			break
 		}
 	}
-	return errors.Join(failed...)
+	return failed, nil
 }
 
 // read runs one search from its mark, stores what it finds and moves the mark.
@@ -253,35 +295,53 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 
 	var found []liveTweet
 	seen := make(map[uint64]bool)
-	asked, cursor, newest, oldest, strays := base, "", since, uint64(0), 0
+	asked, cursor, newest, oldest, strays, future := base, "", since, uint64(0), 0, false
+	// keep stores what the pages before an error brought, without moving the
+	// mark: the next reading asks for the rest again.
+	keep := func(err error) error {
+		if len(found) == 0 {
+			return err
+		}
+		return errors.Join(err, l.store.Save(ctx, s.key, since, found))
+	}
 	for page := 1; ; page++ {
 		month := l.now().In(l.zone)
 		if err := l.underLimit(ctx, month, s.kind); err != nil {
-			return err
+			return keep(err)
 		}
 		// The price of a full page is recorded first: an answer that is lost
 		// or not understood is paid for too.
 		if err := l.store.Charge(ctx, month, s.kind); err != nil {
 			return err
 		}
-		tweets, next, err := l.source.searchOnce(ctx, asked, cursor)
+		tweets, next, err := l.source.searchRaw(ctx, asked, cursor)
 		if err != nil {
 			if notSold(err) {
 				err = errors.Join(err, l.store.Settle(ctx, month, s.kind, 0, 0))
 			}
-			return fmt.Errorf("live tweets: %w", err)
+			return keep(fmt.Errorf("live tweets: %w", err))
 		}
 		if err := l.store.Settle(ctx, month, s.kind, len(tweets), float64(max(len(tweets), 1))*tweetUSD); err != nil {
 			return err
 		}
 		fresh := 0
-		for _, t := range tweets {
+		var unread error
+		read := 0
+		for _, raw := range tweets {
+			t, err := l.source.decode(raw)
+			if err != nil {
+				log.Error().Err(err).Str("search", s.key).Msg("twitter: a live tweet that cannot be read is left out")
+				unread = err
+				continue
+			}
+			read++
 			id := tweetNumber(t.ID)
 			if id == since || seen[id] {
 				continue
 			}
 			if id < since || id > top {
 				strays++
+				future = future || id > top
 				continue
 			}
 			seen[id] = true
@@ -294,9 +354,16 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 				found = append(found, lt)
 			}
 		}
+		if unread != nil && read == 0 {
+			return keep(fmt.Errorf("live tweets: %w", unread))
+		}
 		if strays > liveStrays {
-			// What was read is kept: it would be paid for again.
-			return errors.Join(&RangeError{Service: l.source.api.name, Strays: strays}, l.store.Save(ctx, s.key, newest, found))
+			err := &RangeError{Service: l.source.api.name, Strays: strays}
+			if future {
+				return keep(err)
+			}
+			// The old tweets come last: all the new ones are read.
+			return errors.Join(err, l.store.Save(ctx, s.key, newest, found))
 		}
 		if fresh == 0 || len(tweets) < liveShortPage {
 			break
@@ -345,7 +412,7 @@ func notSold(err error) bool {
 // an account asked for, is a retweet or, from a media, names no candidate.
 func newLiveTweet(kind string, id uint64, t socialDataTweet, people []livePerson, media []string) (liveTweet, bool) {
 	tw := t.tweet()
-	if tw.IsRetweet {
+	if tw.IsRetweet || strings.HasPrefix(tw.Text, "RT @") {
 		return liveTweet{}, false
 	}
 	at := tweetTime(id)
@@ -375,33 +442,24 @@ func newLiveTweet(kind string, id uint64, t socialDataTweet, people []livePerson
 	return lt, len(lt.Mentions) > 0
 }
 
-// livePerson is a candidate and their active accounts.
+// livePerson is a candidate and their active accounts; Shared are those that
+// another person of the database has too.
 type livePerson struct {
-	ID      int64
-	Name    string
-	Handles []string
+	ID              int64
+	Name            string
+	Handles, Shared []string
 }
 
 // withSafeHandles leaves out the accounts that cannot be trusted: one that is
-// not an account name, and one that two candidates have, since a tweet must
-// never be stored as the words of the wrong one.
+// not an account name, and one that another person has too, since a tweet
+// must never be stored as the words of the wrong one.
 func withSafeHandles(people []livePerson) []livePerson {
-	owner, shared := make(map[string]int64), make(map[string]bool)
-	for _, p := range people {
-		for _, h := range p.Handles {
-			h = strings.ToLower(h)
-			if id, ok := owner[h]; ok && id != p.ID {
-				shared[h] = true
-			}
-			owner[h] = p.ID
-		}
-	}
 	out := slices.Clone(people)
 	for i, p := range out {
 		out[i].Handles = nil
 		for _, h := range p.Handles {
-			if !handleShape.MatchString(h) || shared[strings.ToLower(h)] {
-				log.Warn().Str("handle", h).Str("person", p.Name).Msg("twitter: live reading leaves out an account: not an account name, or two candidates have it")
+			if !handleShape.MatchString(h) || slices.Contains(p.Shared, h) {
+				log.Warn().Str("handle", h).Str("person", p.Name).Msg("twitter: live reading leaves out an account: not an account name, or another person has it")
 				continue
 			}
 			out[i].Handles = append(out[i].Handles, h)
@@ -429,12 +487,24 @@ func (p livePerson) names() []string {
 }
 
 // foldWords is s in lower case, without accents, as words between spaces, so
-// a name is found only as whole words. "_" is part of an account name.
+// a name is found only as whole words. "_" and the "@" before it are part of
+// an account name. A punctuation mark stays, as "|": "Édouard, Philippe" is
+// not one name.
 func foldWords(s string) string {
-	words := strings.FieldsFunc(util.RemoveAccents(strings.ToLower(s)), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
-	})
-	return " " + strings.Join(words, " ") + " "
+	var b strings.Builder
+	for _, r := range util.RemoveAccents(strings.ToLower(s)) {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
+			b.WriteRune(r)
+		case r == '@':
+			b.WriteString(" @")
+		case strings.ContainsRune(".,;:!?()/|\n", r):
+			b.WriteString(" | ")
+		default:
+			b.WriteByte(' ')
+		}
+	}
+	return " " + strings.Join(strings.Fields(b.String()), " ") + " "
 }
 
 func candidateSearches(people []livePerson) []liveSearch {

@@ -48,7 +48,9 @@ type liveTweet struct {
 // order: the searches, and so their marks, follow it.
 func (s *LiveStore) Candidates(ctx context.Context) ([]livePerson, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id, p.name, COALESCE(array_agg(h.handle ORDER BY h.handle) FILTER (WHERE h.active), '{}')
+		SELECT p.id, p.name, COALESCE(array_agg(h.handle ORDER BY h.handle) FILTER (WHERE h.active), '{}'),
+			COALESCE(array_agg(h.handle) FILTER (WHERE h.active AND EXISTS (
+				SELECT 1 FROM twitter_handles o WHERE o.active AND lower(o.handle) = lower(h.handle) AND o.person_id <> h.person_id)), '{}')
 		FROM persons p LEFT JOIN twitter_handles h ON h.person_id = p.id
 		WHERE `+storage.CandidateSQL+`
 		GROUP BY p.id, p.name
@@ -58,7 +60,7 @@ func (s *LiveStore) Candidates(ctx context.Context) ([]livePerson, error) {
 	}
 	people, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (livePerson, error) {
 		var p livePerson
-		err := row.Scan(&p.ID, &p.Name, &p.Handles)
+		err := row.Scan(&p.ID, &p.Name, &p.Handles, &p.Shared)
 		return p, err
 	})
 	if err != nil {

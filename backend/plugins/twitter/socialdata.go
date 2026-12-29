@@ -80,14 +80,40 @@ func (s *SocialData) FetchTweets(ctx context.Context, query string, opts FetchOp
 }
 
 // searchOnce reads one page of a search, newest tweet first, and the cursor
-// of the next one.
+// of the next one. A tweet that cannot be read fails the page.
 func (s *SocialData) searchOnce(ctx context.Context, query, cursor string) ([]socialDataTweet, string, error) {
+	raw, next, err := s.searchRaw(ctx, query, cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	tweets := make([]socialDataTweet, len(raw))
+	for i, r := range raw {
+		if tweets[i], err = s.decode(r); err != nil {
+			return nil, "", err
+		}
+	}
+	return tweets, next, nil
+}
+
+func (s *SocialData) decode(raw json.RawMessage) (socialDataTweet, error) {
+	var t socialDataTweet
+	if err := json.Unmarshal(raw, &t); err != nil {
+		return t, fmt.Errorf("%s: failed to decode a tweet: %w", s.api.name, err)
+	}
+	if t.ID == "" {
+		return t, &AnswerError{Service: s.api.name, Missing: "id_str"}
+	}
+	return t, nil
+}
+
+// searchRaw is searchOnce with the tweets as they came.
+func (s *SocialData) searchRaw(ctx context.Context, query, cursor string) ([]json.RawMessage, string, error) {
 	params := url.Values{"query": {query}, "type": {"Latest"}}
 	if cursor != "" {
 		params.Set("cursor", cursor)
 	}
 	var answer struct {
-		Tweets []socialDataTweet `json:"tweets"`
+		Tweets []json.RawMessage `json:"tweets"`
 		Next   string            `json:"next_cursor"`
 	}
 	if err := s.api.call(ctx, http.MethodGet, "/twitter/search?"+params.Encode(), nil, &answer); err != nil {
@@ -95,11 +121,6 @@ func (s *SocialData) searchOnce(ctx context.Context, query, cursor string) ([]so
 	}
 	if answer.Tweets == nil {
 		return nil, "", &AnswerError{Service: s.api.name, Missing: "tweets"}
-	}
-	for _, t := range answer.Tweets {
-		if t.ID == "" {
-			return nil, "", &AnswerError{Service: s.api.name, Missing: "id_str"}
-		}
 	}
 	return answer.Tweets, answer.Next, nil
 }
