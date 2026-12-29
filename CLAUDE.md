@@ -219,10 +219,21 @@ FIRECRAWL_API_KEY=...
 FRPOLITICS_CACHE_DIR=/data/frpolitics-cache  # Persistent cache for AN data (the host volume mount)
 
 # LLM routing (backend/llm/endpoint.go)
-LLM_PROFILE=local                # local (default) or claude-team; the profile routes each LLM task to an endpoint.
+LLM_PROFILE=local                # local (default), claude-team or local-extract; the profile routes each LLM task to an endpoint.
                                  # local: the GPU box (OPEN_AI_API) with the OpenRouter fallback, as before.
                                  # claude-team: the Team seats first; when every seat is at its usage limit, the
                                  # Claude API (ANTHROPIC_API_KEY) serves, capped per UTC day.
+                                 # local-extract: claude-team, with the extraction of the facts and their check
+                                 # against the quotes on the GPU box (never on Claude: a box that is away makes the documents wait)
+                                 # While Claude is unavailable the facts are stored without a stance and the tasks go on; the
+                                 # maintenance pass groups them and gives them their stance once Claude is back.
+LLM_LOCAL_CONTEXT_TOKENS=14000   # the usable tokens of one slot of the local server, prompt and answer (default 14000). The
+                                 # extraction rules take about 10,000 tokens: under about 18,000 a page is cut into pieces of 512
+                                 # characters. 32000 (a slot of 32k) gives the pieces of 16,000 characters that Claude gets.
+LLM_LOCAL_TASKS=                 # on claude-team or local-extract: the tasks the GPU box serves first, Claude taking each call it
+                                 # cannot (default none). Only stance-assign and detect are accepted: the ones measured as good as
+                                 # Claude (localFirstAllowed, backend/llm/endpoint.go). They never go to OpenRouter.
+LLM_LOCAL_PARALLEL=1             # local-extract: how many calls go to the local server at once (default 1; its slots)
 CLAUDE_API_DAY_CAP_USD=25        # the cap of the API key per UTC day (default 25): the seats have no cap of ours,
                                  # only Anthropic's usage windows; the key stops at the cap and serves again the next day
 LLM_EXTRACTION_SHARE=0.6         # while the API key pays (every seat at its limit): the share of what is left of the
@@ -240,12 +251,13 @@ CLAUDE_TEAM_RESERVE_PERCENT=90   # the reserve of the seats (default 90, 0: none
 ANTHROPIC_API_KEY=sk-ant-...     # Claude API key: the overflow of the seats on claude-team (optional: without it the
                                  # worker waits for the seat reset), and the goldens (make llm-goldens LLM_CLAUDE=...)
 
-# The twitterapi.io account is prepaid, and other tools use the same key (backend/twittercredit)
-TWITTER_API_IO_RESERVE_USD=2     # the credit a backfill leaves in the account (default 2; 0: no reserve): a Twitter task
+# The tweets come from SocialData (backend/plugins/twitter/socialdata.go): prepaid, and unofficial, so it can close overnight.
+SOCIALDATA_API_KEY=...           # https://socialdata.tools: $0.20 per 1,000 tweets, retweets included
+SOCIALDATA_RESERVE_USD=2         # the credit a backfill leaves in the account (default 2; 0: no reserve): a Twitter task
                                  # below the watch list's priority waits 6 h once the credit is under it, as for a search
                                  # quota. The watch list (yesterday, for the candidates) still reads. The daily digest says
                                  # how many backfills wait for credit.
-TWITTER_API_IO_LOW_USD=0.3       # under it the digest asks for credit whatever is pending: two weeks of the daily watch
+SOCIALDATA_LOW_USD=0.3           # under it the digest asks for credit whatever is pending: about two weeks of the daily watch
 
 # Search providers — assembled into a chain (tried in this order; whichever key is set is added).
 # Priority: Serper > Brave > SerpAPI. Each is optional; at least one must be set.

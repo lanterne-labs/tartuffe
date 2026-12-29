@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -39,9 +41,10 @@ const (
 )
 
 // Route says where the calls of one task go. Model and Effort are the Claude
-// settings of the call; a local route has neither. Fallback is "" or a Claude
-// endpoint that gets the call, with the same model and effort, when Endpoint
-// returns an UnavailableError (Client.Chat).
+// settings of the call; a local route without a fallback has neither.
+// Fallback is "" or a Claude endpoint that gets the call when Endpoint cannot
+// serve it (Client.Chat): on a Claude route with the same model and effort, on
+// a local route with Model and Effort.
 type Route struct {
 	Endpoint EndpointName
 	Model    string
@@ -65,6 +68,11 @@ type Routing struct {
 
 	switched sync.Map // fallbackSwitch -> true: the switches already logged
 	skips    endpointSkips
+
+	localOnce  sync.Once
+	localSlots chan struct{} // see acquireLocal
+
+	localUseless atomic.Int32 // calls to the box in a row without a usable answer (tryLocal)
 }
 
 // fallbackSwitch names a switch of the calls of a task from an endpoint to
@@ -221,6 +229,15 @@ func (s *endpointSkips) record(ctx context.Context, name EndpointName, tok skipT
 	}
 }
 
+// skipped reports whether calls to endpoint name are skipped now. It lets no
+// probe through (try does).
+func (s *endpointSkips) skipped(name EndpointName) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sk := s.m[name]
+	return sk != nil && (sk.probing || time.Now().Before(sk.until))
+}
+
 // release frees the probe slot of tok, when its skip still exists.
 func (s *endpointSkips) release(name EndpointName, tok skipToken) {
 	s.mu.Lock()
@@ -273,18 +290,21 @@ func (r *Routing) validate() error {
 	return nil
 }
 
-// validateRoute checks rt. A local route has no fallback: the local endpoint
-// has its own failover to OpenRouter. A Claude route has no local fallback:
+// validateRoute checks rt. A local route has no model and no effort, unless a
+// Claude endpoint is its fallback: they are the settings of that fallback. A
+// local route without one keeps its own failover to OpenRouter. A Claude route
+// has no local fallback:
 // a prompt sized for Claude can be too large for the context of the local
 // model.
 func (r *Routing) validateRoute(rt Route) error {
 	if rt.Endpoint == EndpointLocal {
-		if rt.Model != "" || rt.Effort != "" || rt.Fallback != "" {
-			return errors.New("a local route has no model, no effort and no fallback")
+		if rt.Fallback == "" {
+			if rt.Model != "" || rt.Effort != "" {
+				return errors.New("a local route without a fallback has no model and no effort")
+			}
+			return nil
 		}
-		return nil
-	}
-	if err := r.validateClaudeEndpoint(rt.Endpoint); err != nil {
+	} else if err := r.validateClaudeEndpoint(rt.Endpoint); err != nil {
 		return err
 	}
 	if rt.Fallback != "" {
@@ -386,7 +406,7 @@ func (r *Routing) String() string {
 }
 
 func (rt Route) String() string {
-	if rt.Endpoint == EndpointLocal {
+	if rt.Endpoint == EndpointLocal && rt.Fallback == "" {
 		return string(rt.Endpoint)
 	}
 	s := fmt.Sprintf("%s %s effort=%s", rt.Endpoint, rt.Model, rt.Effort)
@@ -523,6 +543,19 @@ func PerCall(task Task, n int) int {
 // them usable. An endpoint that does not say otherwise gets it.
 const LocalContextTokens = 14000
 
+// localContextEnv replaces LocalContextTokens for a server whose slots hold
+// more (or fewer) tokens: the usable tokens of one slot, prompt and answer.
+const localContextEnv = "LLM_LOCAL_CONTEXT_TOKENS"
+
+// localContextTokens is the context of a call on the local endpoint. A value
+// of localContextEnv that is not a positive number is ignored.
+func localContextTokens() int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(localContextEnv))); err == nil && n > 0 {
+		return n
+	}
+	return LocalContextTokens
+}
+
 // claudeContextTokens is the context of a Claude call (Sonnet and Opus 5.5).
 const claudeContextTokens = 200000
 
@@ -539,12 +572,12 @@ type contextEndpoint interface {
 func ContextTokens(task Task) int {
 	r := activeRouting()
 	if r == nil {
-		return LocalContextTokens
+		return localContextTokens()
 	}
 	if e, ok := r.Endpoints[r.Route(task).Endpoint].(contextEndpoint); ok {
 		return e.ContextTokens()
 	}
-	return LocalContextTokens
+	return localContextTokens()
 }
 
 func activeRouting() *Routing {
@@ -575,7 +608,9 @@ func SeatUsages() map[string]seatreserve.Usage {
 }
 
 // UsesLocal reports whether some task of the routing is served by the local
-// endpoint (the OpenAI-compatible server with its OpenRouter fallback).
+// endpoint (the OpenAI-compatible server with its OpenRouter fallback). A local
+// route with a Claude fallback does not count: it never goes to OpenRouter and
+// finds out by itself that the box is away (localFirst).
 // On the claude-team profile no task is: the box and its fallback are not
 // probed, so that their state is never reported for calls that go to Claude.
 func (r *Routing) UsesLocal() bool {
@@ -583,7 +618,7 @@ func (r *Routing) UsesLocal() bool {
 		return true
 	}
 	for _, rt := range r.Tasks {
-		if rt.Endpoint == EndpointLocal {
+		if rt.Endpoint == EndpointLocal && rt.Fallback == "" {
 			return true
 		}
 	}
@@ -592,6 +627,26 @@ func (r *Routing) UsesLocal() bool {
 
 // ActiveRoutingUsesLocal reports UsesLocal of the routing of the process.
 func ActiveRoutingUsesLocal() bool { return activeRouting().UsesLocal() }
+
+// ExtractionApart reports whether the extraction of the documents runs on
+// another endpoint than the tasks that place a fact (the profile
+// local-extract): the extraction can then go on while the endpoint of those
+// tasks is unavailable.
+func ExtractionApart() bool {
+	r := activeRouting()
+	return r != nil && r.Route(TaskExtract).last() != r.Route(TaskStanceAssign).last()
+}
+
+// last is the endpoint that must be able to serve for a call on rt never to
+// fail for want of one: the fallback of a local route, else its endpoint. (A
+// Claude route falls back from the seats to the API, which has a daily cap:
+// there the seats count.)
+func (rt Route) last() EndpointName {
+	if rt.Endpoint == EndpointLocal && rt.Fallback != "" {
+		return rt.Fallback
+	}
+	return rt.Endpoint
+}
 
 // SetRouting makes r the routing of every Client.Chat call of the process
 // until restore is called. The process start installs the routing of
@@ -615,6 +670,8 @@ func SetRouting(r *Routing) (restore func(), err error) {
 const (
 	profileLocal      = "local"
 	profileClaudeTeam = "claude-team"
+	// profileLocalExtract is claude-team with the extraction on the GPU box.
+	profileLocalExtract = "local-extract"
 )
 
 // claudeTeamModel is the model of the claude-team profile, except for
@@ -634,6 +691,53 @@ const claudeTeamOpusModel = "claude-opus-5-5"
 // 35/45). One call per proposed contradiction: a small share of the calls.
 var claudeTeamOpusTasks = []Task{TaskOccurrence, TaskDedupBatch, TaskEntityDedup, TaskAudit, TaskVerify}
 
+// localExtractTasks are the tasks of the extraction of a document: the facts,
+// and the check of each against its quote. Measured on 27 pages and batches of
+// tweets (2026-12-27): of the facts of Muse Glimmer 1.5 30B, 94 % were usable
+// (Sonnet 98 %) with as many serious errors as Sonnet (1).
+var localExtractTasks = []Task{TaskExtract, TaskGround}
+
+// localFirstEnv lists the tasks that the GPU box serves first on a Claude
+// profile, comma-separated; Claude takes the calls the box cannot serve. Empty
+// (the default): none.
+const localFirstEnv = "LLM_LOCAL_TASKS"
+
+// localFirstAllowed are the tasks localFirstEnv may name: those where Muse
+// Glimmer 1.5 30B was as good as Claude on production data (2026-12-28). Topic
+// of a fact, 150 facts: 5 and 4 clear errors in two runs, Claude 5 and 4.
+// Detection with the Opus verifier behind it, 60 reviewed pairs: 23 of 30 real
+// ones kept, Claude 23 and 22; 10 of 30 false ones, Claude 8 and 10 (one run).
+// Not allowed, because it was worse: labels and summaries (9 of 40 with a fault,
+// Claude 4), the verifier, the audit and the grouping gate.
+var localFirstAllowed = map[Task]bool{TaskStanceAssign: true, TaskDetect: true}
+
+// applyLocalFirst puts the local endpoint in front of the Claude route of each
+// task of spec.
+func (r *Routing) applyLocalFirst(spec string) error {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return nil
+	}
+	if r.Default.Endpoint == EndpointLocal {
+		return errors.New("the profile already sends every task to the local endpoint")
+	}
+	tasks, err := ParseTasks(spec)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if !localFirstAllowed[task] {
+			return fmt.Errorf("task %q must stay on Claude (see localFirstAllowed)", task)
+		}
+		rt := r.Route(task)
+		if rt.Endpoint == EndpointLocal {
+			continue // named twice
+		}
+		r.Tasks[task] = Route{Endpoint: EndpointLocal, Model: rt.Model, Effort: rt.Effort, Fallback: rt.Endpoint}
+	}
+	return nil
+}
+
 // profileRouting builds the routing of a profile, with the endpoints that it
 // needs:
 //   - local: every task to the local endpoint.
@@ -644,10 +748,22 @@ var claudeTeamOpusTasks = []Task{TaskOccurrence, TaskDedupBatch, TaskEntityDedup
 //     fallback, with the same model and effort: when every seat is at its
 //     usage limit, the call overflows to the API, up to claudeAPIRunCapUSD
 //     per run.
+//   - local-extract: claude-team, but localExtractTasks go to the local
+//     endpoint. They never overflow to Claude: a box that is away makes the
+//     documents wait (or go to its OpenRouter fallback when one is set).
 func profileRouting(profile string) (*Routing, error) {
 	switch profile {
 	case profileLocal:
 		return localRouting(), nil
+	case profileLocalExtract:
+		r, err := profileRouting(profileClaudeTeam)
+		if err != nil {
+			return nil, fmt.Errorf("LLM_PROFILE %s: %w", profile, err)
+		}
+		for _, task := range localExtractTasks {
+			r.Tasks[task] = Route{Endpoint: EndpointLocal}
+		}
+		return r, nil
 	case profileClaudeTeam:
 		e, err := NewClaudeTeamEndpointFromEnv()
 		if err != nil {
@@ -679,7 +795,7 @@ func profileRouting(profile string) (*Routing, error) {
 		}
 		return r, nil
 	default:
-		return nil, fmt.Errorf("unknown LLM_PROFILE %q (known: %s, %s)", profile, profileLocal, profileClaudeTeam)
+		return nil, fmt.Errorf("unknown LLM_PROFILE %q (known: %s, %s, %s)", profile, profileLocal, profileClaudeTeam, profileLocalExtract)
 	}
 }
 
@@ -689,6 +805,35 @@ func LogUsage() {
 	r := activeRouting()
 	for name, e := range r.Endpoints {
 		log.Info().Str("endpoint", string(name)).Str("usage", e.UsageReport()).Msg("LLM usage of the process")
+	}
+}
+
+// localParallelEnv is how many calls the local endpoint gets at once from a
+// process whose default route is Claude (default 1; the slots of the server).
+const localParallelEnv = "LLM_LOCAL_PARALLEL"
+
+func localParallel() int {
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(localParallelEnv))); err == nil && n > 0 {
+		return n
+	}
+	return 1
+}
+
+// acquireLocal waits for a free slot of the local endpoint and returns its
+// release. Work runs as many items at once as the default route serves
+// (Concurrency): on local-extract that is the seats' count, and the calls
+// that queued at the box would reach the 100 s cut of Cloudflare. With a
+// local default route the callers already run one at a time: no wait.
+func (r *Routing) acquireLocal(ctx context.Context) (release func(), err error) {
+	if r == nil || r.Default.Endpoint == EndpointLocal {
+		return func() {}, nil
+	}
+	r.localOnce.Do(func() { r.localSlots = make(chan struct{}, localParallel()) })
+	select {
+	case r.localSlots <- struct{}{}:
+		return func() { <-r.localSlots }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for the local endpoint: %w", ctx.Err())
 	}
 }
 
@@ -707,6 +852,9 @@ func InstallProfileFromEnv() (string, error) {
 	r, err := profileRouting(profile)
 	if err != nil {
 		return "", err
+	}
+	if err := r.applyLocalFirst(os.Getenv(localFirstEnv)); err != nil {
+		return "", fmt.Errorf("%s: %w", localFirstEnv, err)
 	}
 	if _, err := SetRouting(r); err != nil {
 		return "", fmt.Errorf("LLM_PROFILE %s: %w", profile, err)

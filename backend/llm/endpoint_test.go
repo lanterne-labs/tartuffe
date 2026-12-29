@@ -2,10 +2,17 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func setRouting(t *testing.T, r *Routing) {
@@ -186,6 +193,100 @@ func TestProfileRouting(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	if _, err := profileRouting(profileClaudeTeam); err == nil {
 		t.Fatal("claude-team without the claude CLI on the PATH must fail")
+	}
+}
+
+// local-extract is claude-team with the two extraction tasks on the box.
+func TestLocalExtractProfile(t *testing.T) {
+	_, dir := fakeClaude(t, teamSuccess, "", 0)
+	t.Setenv("PATH", dir)
+	t.Setenv("CLAUDE_TEAM_PLAN_TOKENS", "alice=tok-alice")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
+	t.Setenv(localContextEnv, "32000")
+	team, err := profileRouting(profileClaudeTeam)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := profileRouting(profileLocalExtract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := map[Task]bool{TaskExtract: true, TaskGround: true}
+	for _, task := range AllTasks {
+		want := team.Route(task)
+		if local[task] {
+			want = Route{Endpoint: EndpointLocal}
+		}
+		if got := r.Route(task); got != want {
+			t.Errorf("task %s: got %v, want %v", task, got, want)
+		}
+	}
+	setRouting(t, r) // validates it
+	if !r.UsesLocal() {
+		t.Error("the box must be probed: it serves the extraction")
+	}
+	if !ExtractionApart() {
+		t.Error("the extraction runs apart from the stances")
+	}
+	if got := ContextTokens(TaskExtract); got != 32000 {
+		t.Errorf("extraction context = %d, want the local 32000", got)
+	}
+	if got := ContextTokens(TaskDetect); got != claudeContextTokens {
+		t.Errorf("detection context = %d, want Claude's", got)
+	}
+	if got := PerCall(TaskDetect, 4); got != 4 {
+		t.Errorf("detection judges %d pairs per call, want 4", got)
+	}
+}
+
+// Calls to the box wait for one of its slots when the default route is
+// Claude; a waiting call ends with its context.
+func TestLocalCallsWaitForASlot(t *testing.T) {
+	for _, tc := range []struct {
+		parallel string
+		want     int32
+	}{{"", 1}, {"2", 2}} {
+		t.Run("parallel="+tc.parallel, func(t *testing.T) {
+			t.Setenv(localParallelEnv, tc.parallel)
+			var now, peak atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				n := now.Add(1)
+				for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+				}
+				time.Sleep(20 * time.Millisecond)
+				now.Add(-1)
+				fmt.Fprint(w, `{"choices":[{"message":{"content":"[]"},"finish_reason":"stop"}]}`)
+			}))
+			defer srv.Close()
+			r := ClaudeRouting(EndpointClaudeTeam, &ClaudeTeamEndpoint{}, "claude-sonnet-5-5")
+			r.Tasks[TaskExtract] = Route{Endpoint: EndpointLocal}
+			setRouting(t, r)
+			c := &Client{BaseLLMClient: NewBaseLLMClient("test"), URL: srv.URL, Model: "m"}
+			var wg sync.WaitGroup
+			for range 6 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if _, _, err := c.Chat(context.Background(), ChatRequest{Task: TaskExtract}); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+			if got := peak.Load(); got != tc.want {
+				t.Errorf("%d calls at once reached the box, want %d", got, tc.want)
+			}
+			for range tc.want { // every slot is taken: the next call waits until its context ends
+				if _, err := r.acquireLocal(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+			if _, _, err := c.Chat(ctx, ChatRequest{Task: TaskExtract}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("a call without a slot: got %v, want the end of its context", err)
+			}
+		})
 	}
 }
 

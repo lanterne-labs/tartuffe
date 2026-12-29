@@ -76,6 +76,13 @@ func TestContextTokens(t *testing.T) {
 	if got := ContextTokens(TaskExtract); got != LocalContextTokens {
 		t.Errorf("local routing: ContextTokens = %d, want %d", got, LocalContextTokens)
 	}
+	for value, want := range map[string]int{"32000": 32000, "0": LocalContextTokens, "32k": LocalContextTokens} {
+		t.Setenv(localContextEnv, value)
+		if got := ContextTokens(TaskExtract); got != want {
+			t.Errorf("%s=%q: ContextTokens = %d, want %d", localContextEnv, value, got, want)
+		}
+	}
+	t.Setenv(localContextEnv, "32000")
 	restore, err := SetRouting(ClaudeRouting(EndpointClaudeTeam, &ClaudeTeamEndpoint{ProcsPerSeat: 3}, "claude-sonnet-5-5"))
 	if err != nil {
 		t.Fatal(err)

@@ -450,6 +450,7 @@ func (d *OpenAIContradictionDetector) AreContradictoryBatch(ctx context.Context,
 		Temperature: 0.0,
 		MaxTokens:   contradictionMaxTokens * len(pairs),
 		Task:        llm.TaskDetect,
+		Usable:      func(content string) bool { return answersEveryPair(content, len(pairs)) },
 	})
 	if err != nil {
 		log.Error().Err(err).Int("pairs", len(pairs)).Msg("Batch contradiction check API call failed")
@@ -510,6 +511,18 @@ func (d *OpenAIContradictionDetector) AreContradictoryBatch(ctx context.Context,
 	log.Info().Int("pairs", len(pairs)).Int("contradictions", contradictions).Msg("Batch contradiction check completed")
 
 	return results
+}
+
+// answersEveryPair reports whether response holds a verdict for each of n pairs.
+func answersEveryPair(response string, n int) bool {
+	results := make([]BatchResult, n)
+	parseBatchResponse(response, results)
+	for _, r := range results {
+		if r.Error != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // parseBatchResponse parses the LLM response and fills in the results slice

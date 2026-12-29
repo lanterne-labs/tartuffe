@@ -43,6 +43,9 @@ type Options struct {
 	// The worker sends one for a task that failed for good and one for a
 	// housekeeping failure.
 	Notify func(ctx context.Context, msg string) error
+	// ExtractionApart reports whether the extraction goes on while the LLM of
+	// the housekeeping is unavailable (nil: llm.ExtractionApart).
+	ExtractionApart func() bool
 }
 
 // Idle is the work of the worker besides the tasks (*Housekeeping), in the
@@ -142,6 +145,16 @@ func Run(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Option
 			<-besideDone
 		}
 	}()
+	// The housekeeping needs the LLM of the judges. When the extraction has its
+	// own (llm.ExtractionApart), an outage of the first holds the housekeeping
+	// until idleNext, not the tasks; and the feed, when it is the one held,
+	// does not hold the lower tasks.
+	apart := opts.ExtractionApart
+	if apart == nil {
+		apart = llm.ExtractionApart
+	}
+	var idleNext time.Time
+	besideHeld := false
 	quickRefails := 0
 	// settle applies the outcome of a task or a housekeeping to the loop: it
 	// returns how long to wait before the next claim.
@@ -189,16 +202,20 @@ func Run(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Option
 			// waited behind 16 backfills and the pass).
 			if !besideRunning && !now.Before(besideNext) {
 				besideRunning = true
-				go func() { besideDone <- runHousekeeping(ctx, idle.Beside, opts) }()
+				besideHeld = false
+				go func() { besideDone <- runHousekeeping(ctx, idle.Beside, opts, apart()) }()
 			}
 			var err error
 			if minPriority, err = idle.MinPriority(ctx); err != nil {
 				log.Error().Err(err).Msg("Worker: checking the feed failed; the backfills are claimed")
 			}
+			if besideHeld {
+				minPriority = 0
+			}
 			// The urgent work goes before the backfills: checked before the
 			// lanes fill, so that free lanes (after the feed, at a start) do
 			// not take tasks the pass then waits hours for.
-			if !draining && minPriority == 0 && !now.Before(urgentNext) {
+			if !draining && minPriority == 0 && !now.Before(urgentNext) && !now.Before(idleNext) {
 				urgentNext = now.Add(opts.Poll)
 				urgent, err := idle.Urgent(ctx)
 				if err != nil {
@@ -246,9 +263,15 @@ func Run(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Option
 			// The work that runs alone waits for the end of the feed, or
 			// for a due feed to start.
 			wait = opts.Poll
-		case idle != nil:
-			resume = time.Now().Add(settle(runHousekeeping(ctx, idle.Idle, opts), false))
+		case idle != nil && !time.Now().Before(idleNext):
 			draining = false
+			err := runHousekeeping(ctx, idle.Idle, opts, apart())
+			var held *heldError
+			if errors.As(err, &held) {
+				idleNext = held.at
+				continue
+			}
+			resume = time.Now().Add(settle(err, false))
 			continue
 		default:
 			wait = opts.Poll
@@ -263,7 +286,10 @@ func Run(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Option
 			besideRunning = false
 			besideNext = time.Now().Add(opts.Poll)
 			var far *farResetError
+			var held *heldError
 			switch {
+			case errors.As(err, &held):
+				besideNext, besideHeld = held.at, true
 			case errors.Is(err, errIdleFailed):
 				besideNext = time.Now().Add(opts.Backoff)
 			case errors.As(err, &far):
@@ -281,9 +307,10 @@ func Run(ctx context.Context, tasks Tasks, runner Runner, idle Idle, opts Option
 var errIdleFailed = errors.New("the housekeeping failed")
 
 // runHousekeeping does the housekeeping work. An unavailable LLM makes the
-// worker wait as for a task; another failure is logged and sent to the
+// worker wait as for a task, or, when the extraction runs apart, only holds
+// the housekeeping (heldError); another failure is logged and sent to the
 // operator.
-func runHousekeeping(ctx context.Context, work func(context.Context) error, opts Options) error {
+func runHousekeeping(ctx context.Context, work func(context.Context) error, opts Options, apart bool) error {
 	err := work(ctx)
 	switch {
 	case err == nil || ctx.Err() != nil:
@@ -291,6 +318,14 @@ func runHousekeeping(ctx context.Context, work func(context.Context) error, opts
 	case errors.Is(err, llm.ErrUnavailable):
 		until := time.Now().Add(opts.MaxLLMWait)
 		var ue *llm.UnavailableError
+		if apart {
+			at := time.Now().Add(minHold)
+			if errors.As(err, &ue) && ue.RetryAt.After(at) {
+				at = ue.RetryAt
+			}
+			log.Warn().Err(err).Time("retry_at", at).Msg("Worker: LLM unavailable; the housekeeping waits, the extraction goes on")
+			return &heldError{at: at}
+		}
 		if errors.As(err, &ue) && ue.RetryAt.After(until) {
 			// A reset too far away to wait for: the work is tried again at
 			// the reset, not at every poll (2026-10-27: the feed, cut by the
@@ -321,6 +356,19 @@ func (e *farResetError) Error() string {
 }
 
 func (e *farResetError) Is(target error) bool { return target == errWaited }
+
+// minHold is the shortest wait of a held housekeeping. Each try of the
+// maintenance lets the running tasks end first: a reset said to be minutes
+// away, or not known, must not stop the lanes that often.
+const minHold = 30 * time.Minute
+
+// heldError marks a housekeeping that stopped on an unavailable LLM the
+// extraction does not need: it is tried again at at, and the tasks go on.
+type heldError struct{ at time.Time }
+
+func (e *heldError) Error() string {
+	return "the housekeeping waits for the LLM until " + e.at.UTC().Format(time.RFC3339)
+}
 
 // notify sends msg to the operator when opts.Notify is set.
 func notify(ctx context.Context, opts Options, msg string) {

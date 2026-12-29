@@ -1355,6 +1355,19 @@ func (sm *StanceManager) callJSONLLM(
 	maxTokens int,
 	task llm.Task,
 ) (string, error) {
+	return sm.callCheckedJSONLLM(ctx, systemMsg, userPrompt, temperature, maxTokens, task, nil)
+}
+
+// callCheckedJSONLLM is callJSONLLM with usable, which reports whether the
+// caller can read an answer (llm.ChatRequest.Usable; nil: any JSON).
+func (sm *StanceManager) callCheckedJSONLLM(
+	ctx context.Context,
+	systemMsg, userPrompt string,
+	temperature float64,
+	maxTokens int,
+	task llm.Task,
+	usable func(content string) bool,
+) (string, error) {
 	req := llm.ChatRequest{
 		Messages: []llm.ChatMessage{
 			{Role: "system", Content: systemMsg},
@@ -1364,6 +1377,7 @@ func (sm *StanceManager) callJSONLLM(
 		MaxTokens:      maxTokens,
 		ResponseFormat: &llm.ResponseFormat{Type: "json_object"},
 		Task:           task,
+		Usable:         usable,
 	}
 	content, _, err := sm.client.Chat(ctx, req)
 	if err != nil {
@@ -1659,6 +1673,23 @@ type topicLabelPickResponse struct {
 	Indexes   []int  `json:"topic_indexes"` // 1-indexed into the label list; empty when none could fit
 }
 
+// readableLabelPick reports whether content is an answer of the label pass: it
+// has the list, which can be empty.
+func readableLabelPick(content string) bool {
+	resp, err := llm.ParseJSONResponse[topicLabelPickResponse](content)
+	return err == nil && resp.Indexes != nil
+}
+
+// readableAssignment reports whether content assigns a fact to one of n
+// candidates or names a new topic.
+func readableAssignment(content string, n int) bool {
+	var resp topicAssignmentResponse
+	if json.Unmarshal([]byte(content), &resp) != nil || resp.AssignedIndex < 0 || resp.AssignedIndex > n {
+		return false
+	}
+	return resp.AssignedIndex > 0 || strings.TrimSpace(string(resp.NewTopicLabel)) != ""
+}
+
 // pickTopicsByLabel asks which of the person's existing topics, by label
 // alone, could house the fact, and returns up to labelPickMax stance ids in
 // the order given. It is a recall pass: it may over-pick, the assignment
@@ -1685,7 +1716,7 @@ EXISTING TOPICS:
 Return ONLY valid JSON:
 {"reasoning": "one sentence", "topic_indexes": [ ... ]}`, labelPickMax, labels.String(), factText)
 	const sys = "You are a political fact topic classifier. Return only valid JSON."
-	content, err := sm.callJSONLLM(ctx, sys, prompt, 0.0, 512, llm.TaskStanceAssign)
+	content, err := sm.callCheckedJSONLLM(ctx, sys, prompt, 0.0, 512, llm.TaskStanceAssign, readableLabelPick)
 	if err != nil {
 		return nil, fmt.Errorf("topic label pass: %w", err)
 	}
@@ -1771,7 +1802,8 @@ Return ONLY valid JSON:
 Set assigned_topic_index to the number of the matching topic (1-%d), or 0 if no existing topic fits.`, topicsBuilder.String(), factText, len(candidates))
 
 	const sys = "You are a political fact topic classifier. Return only valid JSON."
-	content, err := sm.callJSONLLM(ctx, sys, prompt, 0.1, 800, llm.TaskStanceAssign)
+	readable := func(content string) bool { return readableAssignment(content, len(candidates)) }
+	content, err := sm.callCheckedJSONLLM(ctx, sys, prompt, 0.1, 800, llm.TaskStanceAssign, readable)
 	if err != nil {
 		return nil, fmt.Errorf("topic assignment: %w", err)
 	}
@@ -1783,7 +1815,7 @@ Set assigned_topic_index to the number of the matching topic (1-%d), or 0 if no 
 		// the analyze call — during the 2026-07-24 rebuild it orphaned ~11% of
 		// facts (1,243) because a single parse failure skipped the whole fact.
 		log.Warn().Err(err).Str("llm_content", content).Msg("Topic assignment JSON parse failed; retrying once at T=0.3")
-		content, err = sm.callJSONLLM(ctx, sys, prompt, 0.3, 800, llm.TaskStanceAssign)
+		content, err = sm.callCheckedJSONLLM(ctx, sys, prompt, 0.3, 800, llm.TaskStanceAssign, readable)
 		if err != nil {
 			return nil, fmt.Errorf("topic assignment (retry): %w", err)
 		}

@@ -42,7 +42,9 @@ type StanceProcessor interface {
 // classifies it against existing stances (DUPLICATE / NEW_INFO / CONTRADICTION /
 // NEW_STANCE) and updates the per-person stance documents accordingly. This is
 // the single ingestion path: there is no fallback, no skip flag, and no other
-// way to land a fact in the database.
+// way to land a fact in the database. One exception: while the LLM of the
+// stances is unavailable and the extraction has its own, the fact is stored
+// first and gets its stance in the maintenance pass (waitsForStance).
 type FactInserter struct {
 	storer          Storer
 	stanceProcessor StanceProcessor
@@ -429,11 +431,13 @@ func (fi *FactInserter) insertSingleFact(ctx context.Context, input StoreFactInp
 	var groupTarget *SimilarFact
 	groupVerdict := OccurrenceDifferent
 	var judged map[int64]OccurrenceVerdict
+	outage := false // the gate was unavailable, and the fact waits for its stance
 	if candidate && len(input.Embedding) > 0 && fi.dedupeEnabled() && isWebExtractedSource(input.SourceType) {
 		target, verdict, verdicts, err := fi.findGroupTarget(ctx, subjectID, input)
-		if err != nil {
+		if err != nil && !waitsForStance(ctx, input, err) {
 			return 0, 0, err
 		}
+		outage = err != nil
 		groupTarget, groupVerdict, judged = target, verdict, verdicts
 	}
 
@@ -492,11 +496,23 @@ func (fi *FactInserter) insertSingleFact(ctx context.Context, input StoreFactInp
 		}
 	}
 
+	if outage {
+		logWaitsForStance(factID, input)
+		return factID, subjectID, nil
+	}
+
 	// Mandatory stance processing. Failure rolls back the fact via compensating
 	// delete so that the "every fact has a stance" invariant holds — unless the
-	// fact is already in its stance and only the label refresh is pending.
+	// fact is already in its stance and only the label refresh is pending, or
+	// waits for its stance (waitsForStance).
 	stanceResult, err := fi.stanceProcessor.ProcessNewFact(ctx, subjectID, factID, input.NormalizedFactText, input.Embedding, input.CanonicalVerb, input.JudgeDate())
 	if err != nil {
+		if waitsForStance(ctx, input, err) {
+			if !errors.Is(err, ErrStanceRefreshPending) {
+				logWaitsForStance(factID, input)
+			}
+			return factID, subjectID, nil
+		}
 		if !errors.Is(err, ErrStanceRefreshPending) {
 			fi.compensateDelete(ctx, factID, "stance processing")
 		}
@@ -514,10 +530,30 @@ func (fi *FactInserter) insertSingleFact(ctx context.Context, input StoreFactInp
 	return factID, subjectID, nil
 }
 
+// waitsForStance reports whether a fact whose grouping or stance failed with
+// err is stored all the same: the LLM of these tasks is unavailable and the
+// extraction runs on another endpoint (llm.ExtractionApart), so its document
+// would only be extracted again, for the same fact. The maintenance pass
+// groups the fact and gives it its stance (RunFoldSweep, RunStanceAssignSweep).
+// A fact without an embedding cannot be routed later, and is not kept. Nor is
+// a ballot: its plugin places it, and the pass would give it the analysis no
+// ballot gets.
+func waitsForStance(ctx context.Context, input StoreFactInput, err error) bool {
+	return ctx.Err() == nil && input.SourceType != BallotSourceType && errors.Is(err, llm.ErrUnavailable) && len(input.Embedding) > 0 && llm.ExtractionApart()
+}
+
+// BallotSourceType is the source type of the votes of the deputies. They are
+// built from their records and placed in the stances by frpolitics.
+const BallotSourceType = "assemblee_law_page"
+
+func logWaitsForStance(factID int64, input StoreFactInput) {
+	log.Info().Int64("fact_id", factID).Str("subject_entity", input.SubjectEntity).
+		Msg("LLM unavailable: fact stored without a stance; the maintenance pass gives it one")
+}
+
 // findGroupTarget returns the active fact the incoming fact reports again,
-// with the gate's verdict, or nil. An unavailable LLM is an error: grouping
-// is decided once, at insert time, so inserting the fact ungrouped would make
-// the outage's answer final.
+// with the gate's verdict, or nil. An unavailable LLM is an error: the caller
+// decides whether the fact waits (waitsForStance) or its document does.
 func (fi *FactInserter) findGroupTarget(ctx context.Context, subjectID int64, input StoreFactInput) (*SimilarFact, OccurrenceVerdict, map[int64]OccurrenceVerdict, error) {
 	rule, err := groupEvidenceRule()
 	if err != nil {
