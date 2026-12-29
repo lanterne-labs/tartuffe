@@ -56,6 +56,18 @@ func (e *AnswerError) Error() string {
 	return fmt.Sprintf("%s: answer without %s", e.Service, e.Missing)
 }
 
+// StatusError is an answer with another status than 200: the service refused
+// the request, and so did not sell it.
+type StatusError struct {
+	Service string
+	Status  int
+	Answer  string // the start of the answer
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s returned status %d: %s", e.Service, e.Status, e.Answer)
+}
+
 // outage is when the service stopped serving our searches; zero while it
 // serves them. Every client of the process writes it, and the digest reads it.
 var outage struct {
@@ -147,7 +159,7 @@ func (c *apiClient) callOnce(ctx context.Context, method, path string, body []by
 	if err != nil {
 		return true, fmt.Errorf("%w: %s: reading the answer: %w", search.ErrUnavailable, c.name, err)
 	}
-	status := fmt.Sprintf("%s returned status %d: %.300s", c.name, resp.StatusCode, answer)
+	status := &StatusError{Service: c.name, Status: resp.StatusCode, Answer: fmt.Sprintf("%.300s", answer)}
 	switch code := resp.StatusCode; {
 	case code == http.StatusOK:
 		if err := json.Unmarshal(answer, out); err != nil {
@@ -155,15 +167,15 @@ func (c *apiClient) callOnce(ctx context.Context, method, path string, body []by
 		}
 		return false, nil
 	case code == http.StatusPaymentRequired:
-		return false, fmt.Errorf("%w: %s", search.ErrQuota, status)
+		return false, fmt.Errorf("%w: %w", search.ErrQuota, status)
 	case code >= 500 || code == http.StatusTooManyRequests:
-		return true, fmt.Errorf("%w: %s", search.ErrUnavailable, status)
+		return true, fmt.Errorf("%w: %w", search.ErrUnavailable, status)
 	case code == http.StatusUnauthorized || code == http.StatusForbidden || code == http.StatusGone:
-		return false, fmt.Errorf("%w: %s", search.ErrUnavailable, status)
+		return false, fmt.Errorf("%w: %w", search.ErrUnavailable, status)
 	case code == http.StatusNotFound:
-		return false, fmt.Errorf("%w: %s", errNotFound, status)
+		return false, fmt.Errorf("%w: %w", errNotFound, status)
 	default:
-		return false, errors.New(status)
+		return false, status
 	}
 }
 

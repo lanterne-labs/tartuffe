@@ -123,9 +123,6 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	// the daily watch, and the digest says when backfills wait for credit.
 	reserve := twittercredit.ReserveFromEnv()
 	live := twitter.LiveFromEnv(storer, reserve.Backfill)
-	if live != nil {
-		go live.Run(ctx)
-	}
 	startDigest(ctx, storer, hk.Feeding, func(ctx context.Context) (string, error) {
 		waiting, err := worker.PendingBackfills(ctx, storer, twitterPlugin)
 		if err != nil {
@@ -137,6 +134,9 @@ func runWorker(cmd *cobra.Command, args []string) error {
 	}, func(context.Context) (string, error) {
 		return live.Line(time.Now()), nil
 	}, news.UnreadLine(storer, time.Now))
+	if live != nil {
+		go live.Run(ctx)
+	}
 	runner := worker.PluginRunner{Deps: d, Gate: func(ctx context.Context, task storage.CollectionTask) error {
 		if task.Plugin == twitterPlugin && worker.Backfill(task) {
 			return reserve.Backfill(ctx)

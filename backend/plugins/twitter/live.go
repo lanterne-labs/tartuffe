@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +28,7 @@ const (
 	// The tweets are read from 07:00 to 23:00, Paris time.
 	liveFromHour, liveToHour = 7, 23
 	// liveEvery is the pause between two readings of the candidates' accounts,
-	// and liveMediaEvery between two of the media: those take about five times
+	// and liveMediaEvery between two of the media: those take about six times
 	// more searches, and a search that finds nothing is paid like a tweet.
 	liveEvery      = 15 * time.Minute
 	liveMediaEvery = 30 * time.Minute
@@ -42,8 +44,18 @@ const (
 	livePageUSD = 20 * tweetUSD
 	// tweetUSD is the price of a tweet, and of a search that finds none.
 	tweetUSD = 0.0002
-	// defaultLiveUSD is the monthly limit.
+	// defaultLiveUSD is the monthly limit, and liveMediaShare the part of it
+	// that the media can use: the candidates' accounts keep the rest.
 	defaultLiveUSD = 5.0
+	liveMediaShare = 0.6
+	// liveStrays is how many tweets out of its range a search accepts: with
+	// more, the service ignores since_id.
+	liveStrays = 3
+	// liveClockSkew is how far in the future the id of a tweet can be.
+	liveClockSkew = 5 * time.Minute
+	// liveOutage is how many searches in a row are not served before the
+	// reading stops until the next one.
+	liveOutage = 3
 	// maxQueryLen is the longest query that SocialData accepts (422 above).
 	maxQueryLen = 512
 	noRetweets  = " -filter:nativeretweets"
@@ -62,12 +74,21 @@ var liveMediaHandles = []string{
 	"MarianneleMag", "Causeur", "Valeurs", "lopinion_fr",
 }
 
-// commonSurnames are the surnames of candidates that many others bear, or
-// that are first names or words: these candidates are searched by full name.
-var commonSurnames = []string{"philippe", "bertrand", "roussel", "mathieu", "lalanne", "legendre", "cheve", "martin", "bernard", "petit"}
+// ownSurnames are the surnames that name their candidate alone. Any other
+// candidate is searched by full name: the press also writes about Yvan Attal,
+// Florence Arthaud, André Glucksmann and the other Le Pens.
+var ownSurnames = []string{"melenchon", "dupont-aignan", "bardella", "retailleau", "zemmour", "lisnard", "tondelier", "asselineau", "villepin"}
 
-// LimitError is a reading that stops: the month's limit is reached.
-type LimitError struct{ USD, LimitUSD float64 }
+// handleShape is what X accepts as an account name: anything else would change
+// the query.
+var handleShape = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+
+// LimitError is a reading that stops: the month's limit is reached, or the
+// media's part of it.
+type LimitError struct {
+	USD, LimitUSD float64
+	Media         bool
+}
 
 func (e *LimitError) Error() string {
 	return fmt.Sprintf("live tweets: %.2f USD spent this month, limit %.2f USD", e.USD, e.LimitUSD)
@@ -112,6 +133,8 @@ func LiveFromEnv(storer *storage.PostgresStorer, gate func(ctx context.Context) 
 		log.Warn().Err(err).Msg("twitter: no live reading")
 		return nil
 	}
+	// One request is one record of its cost, and the next reading is the retry.
+	source.api.retryDelays = nil
 	zone, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		log.Error().Err(err).Msg("twitter: no live reading: time zone")
@@ -163,12 +186,14 @@ func (l *Live) Line(now time.Time) string {
 	switch {
 	case l.failing == nil:
 		return ""
+	case errors.As(l.failing, &limit) && limit.Media:
+		return "lecture rapide des tweets des médias en pause : leur part de la limite du mois est atteinte"
 	case errors.As(l.failing, &limit):
 		return fmt.Sprintf("lecture rapide des tweets en pause : limite du mois atteinte (%s $)", strings.Replace(fmt.Sprintf("%.2f", limit.LimitUSD), ".", ",", 1))
 	case errors.Is(l.failing, search.ErrQuota):
 		return "lecture rapide des tweets en pause : le crédit SocialData est à sa réserve"
-	case errors.Is(l.failing, search.ErrUnavailable) || now.Sub(l.failingSince) < outageAfter:
-		return "" // OutageLine says the first
+	case now.Sub(l.failingSince) < outageAfter || OutageLine(now) != "":
+		return "" // OutageLine says it already
 	}
 	return fmt.Sprintf("la lecture rapide des tweets échoue depuis %d h", int(now.Sub(l.failingSince).Hours()))
 }
@@ -177,7 +202,7 @@ func (l *Live) Line(now time.Time) string {
 type liveSearch struct{ key, kind, terms string }
 
 // Pass reads what is new once. A search that fails does not stop the others,
-// unless the limit or the credit stops them all.
+// unless the limit, the credit or an outage stops them all.
 func (l *Live) Pass(ctx context.Context) error {
 	if l.gate != nil {
 		if err := l.gate(ctx); err != nil {
@@ -188,20 +213,26 @@ func (l *Live) Pass(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	people = withSafeHandles(people)
 	searches := candidateSearches(people)
 	if now := l.now(); now.Sub(l.lastMedia) >= liveMediaEvery-time.Minute {
 		searches = append(searches, mediaSearches(l.media, people)...)
 		l.lastMedia = now
 	}
 	var failed []error
+	unserved := 0
 	for _, s := range searches {
 		err := l.read(ctx, s, people)
 		if err == nil {
+			unserved = 0
 			continue
 		}
 		failed = append(failed, err)
+		if errors.Is(err, search.ErrUnavailable) {
+			unserved++
+		}
 		var limit *LimitError
-		if ctx.Err() != nil || errors.As(err, &limit) || errors.Is(err, search.ErrQuota) || errors.Is(err, search.ErrUnavailable) {
+		if ctx.Err() != nil || errors.As(err, &limit) || errors.Is(err, search.ErrQuota) || unserved == liveOutage {
 			break
 		}
 	}
@@ -214,7 +245,10 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 	if err != nil {
 		return err
 	}
-	since := max(mark, tweetIDAt(l.now().Add(-liveLookback)))
+	since, top := tweetIDAt(l.now().Add(-liveLookback)), tweetIDAt(l.now().Add(liveClockSkew))
+	if mark <= top { // a later one is no tweet's: it would hide every tweet
+		since = max(since, mark)
+	}
 	base := fmt.Sprintf("%s%s since_id:%d", s.terms, noRetweets, since)
 
 	var found []liveTweet
@@ -222,31 +256,32 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 	asked, cursor, newest, oldest, strays := base, "", since, uint64(0), 0
 	for page := 1; ; page++ {
 		month := l.now().In(l.zone)
-		spent, err := l.store.Spent(ctx, month)
-		if err != nil {
+		if err := l.underLimit(ctx, month, s.kind); err != nil {
 			return err
 		}
-		if spent+livePageUSD > l.limitUSD {
-			return &LimitError{USD: spent, LimitUSD: l.limitUSD}
+		// The price of a full page is recorded first: an answer that is lost
+		// or not understood is paid for too.
+		if err := l.store.Charge(ctx, month, s.kind); err != nil {
+			return err
 		}
 		tweets, next, err := l.source.searchOnce(ctx, asked, cursor)
 		if err != nil {
-			if ctx.Err() == nil {
-				noteSearch(err, l.now())
+			if notSold(err) {
+				err = errors.Join(err, l.store.Settle(ctx, month, s.kind, 0, 0))
 			}
 			return fmt.Errorf("live tweets: %w", err)
 		}
-		if err := l.store.Spend(ctx, month, s.kind, len(tweets)); err != nil {
+		if err := l.store.Settle(ctx, month, s.kind, len(tweets), float64(max(len(tweets), 1))*tweetUSD); err != nil {
 			return err
 		}
 		fresh := 0
 		for _, t := range tweets {
 			id := tweetNumber(t.ID)
-			if id <= since {
-				strays++
+			if id == since || seen[id] {
 				continue
 			}
-			if seen[id] {
+			if id < since || id > top {
+				strays++
 				continue
 			}
 			seen[id] = true
@@ -259,8 +294,9 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 				found = append(found, lt)
 			}
 		}
-		if strays > maxStrays {
-			return &RangeError{Service: l.source.api.name, Strays: strays}
+		if strays > liveStrays {
+			// What was read is kept: it would be paid for again.
+			return errors.Join(&RangeError{Service: l.source.api.name, Strays: strays}, l.store.Save(ctx, s.key, newest, found))
 		}
 		if fresh == 0 || len(tweets) < liveShortPage {
 			break
@@ -273,7 +309,6 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 			asked = fmt.Sprintf("%s max_id:%d", base, oldest-1)
 		}
 	}
-	noteSearch(nil, l.now())
 	if err := l.store.Save(ctx, s.key, newest, found); err != nil {
 		return err
 	}
@@ -283,13 +318,38 @@ func (l *Live) read(ctx context.Context, s liveSearch, people []livePerson) erro
 	return nil
 }
 
+// underLimit is nil while one more page keeps the month under the limit.
+func (l *Live) underLimit(ctx context.Context, month time.Time, kind string) error {
+	total, media, err := l.store.Spent(ctx, month)
+	if err != nil {
+		return err
+	}
+	if total+livePageUSD > l.limitUSD {
+		return &LimitError{USD: total, LimitUSD: l.limitUSD}
+	}
+	if part := l.limitUSD * liveMediaShare; kind == liveMedia && media+livePageUSD > part {
+		return &LimitError{USD: media, LimitUSD: part, Media: true}
+	}
+	return nil
+}
+
+// notSold reports whether a request that failed cost nothing: the service
+// refused it, or was never reached.
+func notSold(err error) bool {
+	var refused *StatusError
+	var network *net.OpError
+	return errors.As(err, &refused) || errors.As(err, &network) && network.Op == "dial"
+}
+
 // newLiveTweet is what is stored of a tweet; false for one that is not from
 // an account asked for, is a retweet or, from a media, names no candidate.
 func newLiveTweet(kind string, id uint64, t socialDataTweet, people []livePerson, media []string) (liveTweet, bool) {
 	tw := t.tweet()
-	if tw.IsRetweet || tw.CreatedAt == nil {
+	if tw.IsRetweet {
 		return liveTweet{}, false
 	}
+	at := tweetTime(id)
+	tw.CreatedAt = &at
 	lt := liveTweet{ID: id, Kind: kind, Tweet: tw}
 	if t.Quoted != nil {
 		lt.QuotedHandle, lt.QuotedText = t.Quoted.User.ScreenName, t.Quoted.FullText
@@ -322,20 +382,44 @@ type livePerson struct {
 	Handles []string
 }
 
-// names are the ways a tweet names the person: the surname, or the full name
-// when others bear it, and the accounts.
+// withSafeHandles leaves out the accounts that cannot be trusted: one that is
+// not an account name, and one that two candidates have, since a tweet must
+// never be stored as the words of the wrong one.
+func withSafeHandles(people []livePerson) []livePerson {
+	owner, shared := make(map[string]int64), make(map[string]bool)
+	for _, p := range people {
+		for _, h := range p.Handles {
+			h = strings.ToLower(h)
+			if id, ok := owner[h]; ok && id != p.ID {
+				shared[h] = true
+			}
+			owner[h] = p.ID
+		}
+	}
+	out := slices.Clone(people)
+	for i, p := range out {
+		out[i].Handles = nil
+		for _, h := range p.Handles {
+			if !handleShape.MatchString(h) || shared[strings.ToLower(h)] {
+				log.Warn().Str("handle", h).Str("person", p.Name).Msg("twitter: live reading leaves out an account: not an account name, or two candidates have it")
+				continue
+			}
+			out[i].Handles = append(out[i].Handles, h)
+		}
+	}
+	return out
+}
+
+// names are the ways a tweet names the person: the full name, or the surname
+// when it is theirs alone, and the accounts.
 func (p livePerson) names() []string {
-	words := strings.Fields(util.RemoveAccents(strings.ToLower(p.Name)))
+	words := strings.Fields(strings.ReplaceAll(util.RemoveAccents(strings.ToLower(p.Name)), `"`, " "))
 	if len(words) == 0 {
 		return nil
 	}
-	last := words[len(words)-1]
-	name := last
-	switch {
-	case slices.Contains(commonSurnames, last):
-		name = strings.Join(words, " ")
-	case len(words) > 2 && (words[len(words)-2] == "le" || words[len(words)-2] == "la"):
-		name = words[len(words)-2] + " " + last
+	name := strings.Join(words, " ")
+	if last := words[len(words)-1]; slices.Contains(ownSurnames, last) {
+		name = last
 	}
 	out := []string{name}
 	for _, h := range p.Handles {
@@ -418,11 +502,16 @@ func anyOf(terms []string, room int) []string {
 	return out
 }
 
+// tweetEpoch is the time, in Unix milliseconds, from which the ids count.
+const tweetEpoch = 1288834974657
+
 // tweetIDAt is the smallest id of a tweet posted at t: an id holds its time.
 func tweetIDAt(t time.Time) uint64 {
-	const epoch = 1288834974657
-	if ms := t.UnixMilli(); ms > epoch {
-		return uint64(ms-epoch) << 22
+	if ms := t.UnixMilli(); ms > tweetEpoch {
+		return uint64(ms-tweetEpoch) << 22
 	}
 	return 0
 }
+
+// tweetTime is when the tweet was posted.
+func tweetTime(id uint64) time.Time { return time.UnixMilli(int64(id>>22) + tweetEpoch).UTC() }

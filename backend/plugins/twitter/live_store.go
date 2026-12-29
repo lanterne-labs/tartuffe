@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"digital-mirror/backend/storage"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog/log"
 )
 
 func init() {
@@ -75,25 +78,22 @@ func (s *LiveStore) Mark(ctx context.Context, search string) (uint64, error) {
 }
 
 // Save stores the tweets and moves the mark, together: a mark never passes a
-// tweet that was not stored.
+// tweet that was not stored, unless the database refuses the tweet itself.
 func (s *LiveStore) Save(ctx context.Context, search string, newest uint64, tweets []liveTweet) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for _, t := range tweets {
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO live_tweets (tweet_id, kind, person_id, handle, author_name, text, is_reply, quoted_handle, quoted_text, url, posted_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (tweet_id) DO NOTHING`,
-				int64(t.ID), t.Kind, t.PersonID, t.AuthorHandle, t.AuthorName, t.Text, t.IsReply, t.QuotedHandle, t.QuotedText, t.URL, *t.CreatedAt); err != nil {
-				return err
+			err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) error { return insertLive(ctx, tx, t) })
+			if refusedTweet(err) {
+				log.Error().Err(err).Uint64("tweet", t.ID).Msg("twitter: a live tweet that the database refuses is left out")
+				continue
 			}
-			if _, err := tx.Exec(ctx, `
-				INSERT INTO live_tweet_mentions (tweet_id, person_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING`,
-				int64(t.ID), t.Mentions); err != nil {
+			if err != nil {
 				return err
 			}
 		}
 		_, err := tx.Exec(ctx, `
 			INSERT INTO live_tweet_marks (search, since_id) VALUES ($1, $2)
-			ON CONFLICT (search) DO UPDATE SET since_id = GREATEST(live_tweet_marks.since_id, EXCLUDED.since_id)`, search, int64(newest))
+			ON CONFLICT (search) DO UPDATE SET since_id = EXCLUDED.since_id`, search, int64(newest))
 		return err
 	})
 	if err != nil {
@@ -102,21 +102,57 @@ func (s *LiveStore) Save(ctx context.Context, search string, newest uint64, twee
 	return nil
 }
 
-// Spent is what the live searches cost in the month of at.
-func (s *LiveStore) Spent(ctx context.Context, at time.Time) (float64, error) {
-	var usd float64
-	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(sum(usd), 0)::float8 FROM live_tweet_spend WHERE month = $1::date`, monthOf(at)).Scan(&usd); err != nil {
-		return 0, fmt.Errorf("live tweets: reading the cost: %w", err)
+func insertLive(ctx context.Context, tx pgx.Tx, t liveTweet) error {
+	// Postgres has no NUL character in a text.
+	clean := func(s string) string { return strings.ReplaceAll(s, "\x00", "") }
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO live_tweets (tweet_id, kind, person_id, handle, author_name, text, is_reply, quoted_handle, quoted_text, url, posted_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (tweet_id) DO NOTHING`,
+		int64(t.ID), t.Kind, t.PersonID, t.AuthorHandle, clean(t.AuthorName), clean(t.Text), t.IsReply, clean(t.QuotedHandle), clean(t.QuotedText), t.URL, *t.CreatedAt); err != nil {
+		return err
 	}
-	return usd, nil
+	_, err := tx.Exec(ctx, `
+		INSERT INTO live_tweet_mentions (tweet_id, person_id) SELECT $1, unnest($2::bigint[]) ON CONFLICT DO NOTHING`,
+		int64(t.ID), t.Mentions)
+	return err
 }
 
-// Spend records one request that brought n tweets; none costs like one.
-func (s *LiveStore) Spend(ctx context.Context, at time.Time, kind string, n int) error {
+// refusedTweet reports whether the database refuses the content of a tweet
+// (classes 22 and 23), which no new try changes. A person who is gone
+// (foreign key) is not one: they were merged, and the next reading knows it.
+func refusedTweet(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")) && pg.Code != "23503"
+}
+
+// Spent is what the live searches cost in the month of at, and the part of
+// the media in it.
+func (s *LiveStore) Spent(ctx context.Context, at time.Time) (total, media float64, err error) {
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(sum(usd), 0)::float8, COALESCE(sum(usd) FILTER (WHERE kind = $2), 0)::float8
+		FROM live_tweet_spend WHERE month = $1::date`, monthOf(at), liveMedia).Scan(&total, &media); err != nil {
+		return 0, 0, fmt.Errorf("live tweets: reading the cost: %w", err)
+	}
+	return total, media, nil
+}
+
+// Charge records a request before it is made, at the price of a full page.
+func (s *LiveStore) Charge(ctx context.Context, at time.Time, kind string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO live_tweet_spend AS l (month, kind, requests, tweets, usd) VALUES ($1::date, $2, 1, $3, $4::float8)
-		ON CONFLICT (month, kind) DO UPDATE SET requests = l.requests + 1, tweets = l.tweets + EXCLUDED.tweets, usd = l.usd + EXCLUDED.usd`,
-		monthOf(at), kind, n, float64(max(n, 1))*tweetUSD)
+		INSERT INTO live_tweet_spend AS l (month, kind, requests, usd) VALUES ($1::date, $2, 1, $3::float8)
+		ON CONFLICT (month, kind) DO UPDATE SET requests = l.requests + 1, usd = l.usd + EXCLUDED.usd`,
+		monthOf(at), kind, livePageUSD)
+	if err != nil {
+		return fmt.Errorf("live tweets: recording the cost: %w", err)
+	}
+	return nil
+}
+
+// Settle replaces the price of the last Charge with what the answer cost.
+func (s *LiveStore) Settle(ctx context.Context, at time.Time, kind string, tweets int, usd float64) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE live_tweet_spend SET tweets = tweets + $3, usd = usd + $4::float8 WHERE month = $1::date AND kind = $2`,
+		monthOf(at), kind, tweets, usd-livePageUSD)
 	if err != nil {
 		return fmt.Errorf("live tweets: recording the cost: %w", err)
 	}

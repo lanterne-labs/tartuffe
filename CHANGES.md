@@ -5,9 +5,9 @@ This file tracks high-level changes to the codebase, lessons learned, and mistak
 ## 2026-12-29: The candidates' tweets are read within 15 minutes
 
 - **Why.** The daily collection stores a statement about a day after it was made: too late for a tool that reacts to the news.
-- **What.** The worker reads the new tweets of the candidates every 15 minutes, and every 30 those of 21 media, mainstream and independent, that name a candidate, from 07:00 to 23:00 in Paris (`twitter.Live`). They go into `live_tweets`, apart from `source_documents`: no fact comes from them, and a media tweet has no `person_id`, only the candidates it names (`live_tweet_mentions`). `LIVE_TWEETS_MONTHLY_USD` (default 5) is a limit per month, checked before each request.
+- **What.** The worker reads the new tweets of the candidates every 15 minutes, and every 30 those of 21 media, mainstream and independent, that name a candidate, from 07:00 to 23:00 in Paris (`twitter.Live`). They go into `live_tweets`, apart from `source_documents`: no fact comes from them, and a media tweet has no `person_id`, only the candidates it names (`live_tweet_mentions`). `LIVE_TWEETS_MONTHLY_USD` (default 5) is a limit per month, checked before each request; the media can use 60 % of it.
 - **Cost.** A search that finds nothing is paid like one tweet, so the accounts share a few long queries (512 characters at most), and each starts after the last tweet it read (`since_id`, `live_tweet_marks`).
-- **To know.** X can index a tweet a few seconds late, behind the mark: the live reading then misses it, and the daily collection still reads a candidate's. A candidate with a surname that many bear is searched by full name (`commonSurnames`).
+- **To know.** X can index a tweet a few seconds late, behind the mark: the live reading then misses it, and the daily collection still reads a candidate's. A media tweet counts for a candidate only with their full name or account, or with a surname that is theirs alone (`ownSurnames`): "Attal" is also an actor. An account that two candidates have is not read.
 
 ## 2026-12-28: The tweets come from SocialData
 

@@ -76,6 +76,8 @@ func TestLiveMediaTweetNamesACandidate(t *testing.T) {
 		"Édouard Philippe au Havre":                      {2},
 		"Les mélenchonistes en congrès":                  nil,
 		"L'appel de Dupont-Aignan et de D. de Villepin.": {4, 5},
+		"Mort de Jean-Marie Le Pen":                      nil,
+		"Marion Maréchal-Le Pen":                         nil,
 	} {
 		var st socialDataTweet
 		st.ID, st.FullText, st.CreatedAt = "9", text, "2026-12-29T10:00:00.000000Z"
@@ -137,7 +139,7 @@ func TestLiveReading(t *testing.T) {
 	var got string
 	require.NoError(t, storer.Pool().QueryRow(ctx, `SELECT string_agg(concat_ws('|', tweet_id - $1, kind, person_id, handle, text, quoted_text, url), E'\n' ORDER BY tweet_id) FROM live_tweets`, int64(first)).Scan(&got))
 	assert.Equal(t, fmt.Sprintf("2|candidate|%d|AliceF|Je voterai contre.|Et vous ?|https://x.com/AliceF/status/%d\n3|media|BFMTV|Alice Fenêtre votera contre||https://x.com/BFMTV/status/%d", alice, first+2, first+3), got)
-	spent, err := live.store.Spent(ctx, now)
+	spent, _, err := live.store.Spent(ctx, now)
 	require.NoError(t, err)
 	assert.InDelta(t, 4*tweetUSD, spent, 1e-9)
 
@@ -150,7 +152,7 @@ func TestLiveReading(t *testing.T) {
 	for _, q := range asked {
 		assert.Contains(t, q, fmt.Sprintf("since_id:%d", first+2), "a failed search does not move the mark")
 	}
-	spent, err = live.store.Spent(ctx, now)
+	spent, _, err = live.store.Spent(ctx, now)
 	require.NoError(t, err)
 	assert.InDelta(t, 5*tweetUSD, spent, 1e-9, "an empty search costs a tweet, a failed one nothing")
 
@@ -163,7 +165,7 @@ func TestLiveReading(t *testing.T) {
 	// A service that ignores since_id stops the search.
 	require.NoError(t, storer.SetCandidate(ctx, bob, true))
 	var old []string
-	for i := range uint64(maxStrays + 1) {
+	for i := range uint64(liveStrays + 1) {
 		old = append(old, liveJSON(1000+i, "alicef", "old", ""))
 	}
 	answers = []string{strings.Join(old, ",")}
@@ -171,7 +173,8 @@ func TestLiveReading(t *testing.T) {
 	require.ErrorAs(t, live.Pass(ctx), &ranged)
 
 	// At the limit, nothing is asked any more, until the next month.
-	live.limitUSD, asked = livePageUSD+2.5*tweetUSD, nil
+	live.limitUSD, asked = 2*livePageUSD, nil
+	require.NoError(t, live.store.Charge(ctx, now, liveCandidate))
 	var limit *LimitError
 	err = live.Pass(ctx)
 	require.ErrorAs(t, err, &limit)
@@ -191,4 +194,159 @@ func TestLiveReading(t *testing.T) {
 	assert.Empty(t, asked)
 	live.note(errors.Join(err))
 	assert.Contains(t, live.Line(now), "réserve")
+}
+
+// TestLiveSurnamesOfOthers: a namesake is never taken for a candidate.
+func TestLiveSurnamesOfOthers(t *testing.T) {
+	for _, text := range []string{"L'affaire Markovic", "Florence Arthaud", "Les éditions Arthaud", "André Glucksmann, philosophe", "Rio Branco inondée",
+		"Un film avec Yvan Attal", "Damien Philippot", "Le Pen, sans prénom"} {
+		var st socialDataTweet
+		st.FullText, st.User.ScreenName = text, "BFMTV"
+		lt, ok := newLiveTweet(liveMedia, 9, st, realPeople(), liveMediaHandles)
+		assert.False(t, ok, "%s: %v", text, lt.Mentions)
+	}
+}
+
+func TestLiveSafeHandles(t *testing.T) {
+	got := withSafeHandles([]livePerson{{ID: 1, Handles: []string{"Same", "good_1", "Good_1", "a OR b"}}, {ID: 2, Handles: []string{"same", "@x"}}})
+	assert.Equal(t, []string{"good_1", "Good_1"}, got[0].Handles)
+	assert.Empty(t, got[1].Handles)
+}
+
+// liveRig is a reading of two candidates and one media whose service is answer.
+func liveRig(t *testing.T, answer func(query, cursor string) (int, string)) (live *Live, now *time.Time, asked *[]string) {
+	storer := setupTestDB(t)
+	ctx := context.Background()
+	_, err := storer.Pool().Exec(ctx, `TRUNCATE live_tweets, live_tweet_mentions, live_tweet_marks, live_tweet_spend`)
+	require.NoError(t, err)
+	for name, handle := range map[string]string{"alice fenetre": "alicef", "bob volet": "bobv"} {
+		id, err := storer.FindOrInsertPersonWithType(ctx, name, "human")
+		require.NoError(t, err)
+		require.NoError(t, storer.SetCandidate(ctx, id, true))
+		require.NoError(t, NewStore(storer).AddHandle(ctx, id, handle))
+	}
+	at := time.Date(2026, 12, 29, 10, 5, 0, 0, time.UTC)
+	now, asked = &at, &[]string{}
+	return &Live{store: NewLiveStore(storer), limitUSD: 1, zone: time.UTC, now: func() time.Time { return at }, media: []string{"BFMTV"},
+		source: &SocialData{api: testAPI(t, "SocialData", func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			*asked = append(*asked, q.Get("query"))
+			code, body := answer(q.Get("query"), q.Get("cursor"))
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, body)
+		})}}, now, asked
+}
+
+func livePage(tweets ...string) string { return `{"tweets":[` + strings.Join(tweets, ",") + `]}` }
+
+func (l *Live) stored(t *testing.T) (n int) {
+	require.NoError(t, l.store.pool.QueryRow(context.Background(), `SELECT count(*) FROM live_tweets`).Scan(&n))
+	return n
+}
+
+// TestLiveOddTweets: a tweet that cannot be one, or that the database would
+// refuse, stops neither the others nor the next reading.
+func TestLiveOddTweets(t *testing.T) {
+	var id uint64
+	odd := true
+	live, now, asked := liveRig(t, func(query, _ string) (int, string) {
+		if strings.Contains(query, "BFMTV") {
+			return http.StatusOK, livePage()
+		}
+		if odd {
+			undated := strings.Replace(liveJSON(id+2, "bobv", "b\x00", ""), "2026-12-29T10", "?", 1)
+			return http.StatusOK, livePage(liveJSON(1<<63, "alicef", "far", ""), liveJSON(1<<63-1, "alicef", "far", ""), liveJSON(id+1, "alicef", "a", ""), undated)
+		}
+		return http.StatusOK, livePage(liveJSON(id+3, "alicef", "c", ""))
+	})
+	id = tweetIDAt(*now)
+	require.NoError(t, live.Pass(context.Background()))
+	assert.Equal(t, 2, live.stored(t))
+	odd, *asked = false, nil
+	*now = now.Add(liveEvery)
+	require.NoError(t, live.Pass(context.Background()))
+	assert.Contains(t, (*asked)[0], fmt.Sprintf("since_id:%d", id+2))
+	assert.Equal(t, 3, live.stored(t))
+
+	// A tweet that the database refuses is left out alone.
+	at := *now
+	bad := liveTweet{ID: id + 5, Kind: "other", Tweet: Tweet{CreatedAt: &at}}
+	require.NoError(t, live.store.Save(context.Background(), "s", id+6, []liveTweet{bad, {ID: id + 6, Kind: liveMedia, Tweet: Tweet{CreatedAt: &at}}}))
+	assert.Equal(t, 4, live.stored(t))
+	gone := liveTweet{ID: id + 7, Kind: liveCandidate, PersonID: new(int64), Tweet: Tweet{CreatedAt: &at}}
+	require.Error(t, live.store.Save(context.Background(), "s", id+7, []liveTweet{gone}), "a person who is gone is read again")
+}
+
+// TestLiveKeepsWhatItPaidFor: the new tweets of an answer out of its range are
+// stored, and the error is said.
+func TestLiveKeepsWhatItPaidFor(t *testing.T) {
+	var id uint64
+	live, now, _ := liveRig(t, func(query, _ string) (int, string) {
+		if strings.Contains(query, "BFMTV") {
+			return http.StatusOK, livePage()
+		}
+		tweets := []string{liveJSON(id, "alicef", "new", "")}
+		for i := range uint64(liveStrays + 1) {
+			tweets = append(tweets, liveJSON(1000+i, "alicef", "old", ""))
+		}
+		return http.StatusOK, livePage(tweets...)
+	})
+	id = tweetIDAt(*now)
+	var ranged *RangeError
+	require.ErrorAs(t, live.Pass(context.Background()), &ranged)
+	assert.Equal(t, 1, live.stored(t))
+}
+
+// TestLiveRecordsWhatIsLost: an answer that is not understood is paid for, a
+// refused request is not.
+func TestLiveRecordsWhatIsLost(t *testing.T) {
+	code, body := http.StatusOK, livePage(`{"id_str":"9","views_count":"12"}`)
+	live, now, _ := liveRig(t, func(string, string) (int, string) { return code, body })
+	require.Error(t, live.Pass(context.Background()))
+	total, media, err := live.store.Spent(context.Background(), *now)
+	require.NoError(t, err)
+	assert.InDelta(t, 2*livePageUSD, total, 1e-9)
+	assert.InDelta(t, livePageUSD, media, 1e-9)
+
+	code = http.StatusBadRequest
+	require.Error(t, live.Pass(context.Background()))
+	again, _, err := live.store.Spent(context.Background(), *now)
+	require.NoError(t, err)
+	assert.InDelta(t, total, again, 1e-9)
+
+	// The media stop at their part, the candidates go on.
+	code, body = http.StatusOK, livePage()
+	live.limitUSD = 2*livePageUSD/liveMediaShare - 0.0001
+	*now = now.Add(liveMediaEvery)
+	var limit *LimitError
+	err = live.Pass(context.Background())
+	require.ErrorAs(t, err, &limit)
+	assert.True(t, limit.Media)
+	live.note(err)
+	assert.Contains(t, live.Line(*now), "médias en pause")
+}
+
+// TestLiveOneSearchFails: it stops no other, and the digest says it even when
+// the daily collection is served.
+func TestLiveOneSearchFails(t *testing.T) {
+	live, now, asked := liveRig(t, func(query, _ string) (int, string) {
+		if strings.Contains(query, "from:alicef") {
+			return http.StatusInternalServerError, ""
+		}
+		return http.StatusOK, livePage()
+	})
+	t.Cleanup(func() { noteSearch(nil, *now) })
+	live.note(live.Pass(context.Background()))
+	assert.Contains(t, strings.Join(*asked, " "), "BFMTV")
+	noteSearch(nil, *now)
+	assert.Empty(t, live.Line(*now))
+	*now = now.Add(outageAfter)
+	live.note(live.Pass(context.Background()))
+	assert.Contains(t, live.Line(*now), "échoue depuis 3 h")
+
+	// The live reading does not clear the outage of the daily collection.
+	noteSearch(search.ErrUnavailable, now.Add(-outageAfter))
+	_ = live.Pass(context.Background())
+	assert.NotEmpty(t, OutageLine(*now))
+	assert.Empty(t, live.Line(*now), "said once")
 }

@@ -258,8 +258,9 @@ SOCIALDATA_LOW_USD=0.3           # under it the digest asks for credit whatever 
 LIVE_TWEETS_MONTHLY_USD=5        # the most the live reading spends in a month (default 5; 0: no live reading). From 07:00 to
                                  # 23:00 in Paris the worker reads the new tweets of the candidates every 15 minutes, and those
                                  # of about 20 media that name one every 30, into `live_tweets` (backend/plugins/twitter/live.go).
-                                 # Each search starts after the last tweet read. No fact is extracted from them. It also stops
-                                 # at the credit reserve; the daily digest says when it is paused. `live_tweet_spend`: the cost.
+                                 # Each search starts after the last tweet read. No fact is extracted from them. The media
+                                 # can use 60 % of the limit. The reading also stops at the credit reserve, and the daily digest
+                                 # says when it is paused. `live_tweet_spend`: the cost.
 
 # Search providers — assembled into a chain (tried in this order; whichever key is set is added).
 # Priority: Serper > Brave > SerpAPI. Each is optional; at least one must be set.
