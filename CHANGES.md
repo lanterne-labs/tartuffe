@@ -9,6 +9,14 @@ This file tracks high-level changes to the codebase, lessons learned, and mistak
 - **Cost.** A search that finds nothing is paid like one tweet, so the accounts share a few long queries (512 characters at most), and each starts after the last tweet it read (`since_id`, `live_tweet_marks`).
 - **To know.** X can index a tweet a few seconds late, behind the mark: the live reading then misses it, and the daily collection still reads a candidate's. A media tweet counts for a candidate only with their full name or account, or with a surname that is theirs alone (`ownSurnames`): "Attal" is also an actor. An account that another person of the database has too is not read.
 
+## 2026-12-28: The GPU box can choose topics and find contradictions, with Claude behind it
+
+- **What.** `LLM_LOCAL_TASKS=stance-assign,detect` sends these two tasks to the GPU box first, on the profiles `claude-team` and `local-extract`. Not set, nothing changes. When the box is away, keeps a call waiting for more than 90 seconds, refuses a request or gives a reply that is empty, cut or unreadable for the caller, Claude takes the call with the settings it had before (`backend/llm/local_first.go`). After an outage (two failed tries, an unknown key, or five calls in a row without a usable answer) the calls skip the box for 15 minutes, then one call tries it again. They never go to OpenRouter, whose model was not measured. Any other task in the list is refused at the start.
+- **Measure.** Muse Glimmer 1.5 30B (IQ3_XXS, 32k) against the Claude models of production, on production data, the differences judged without the name of the model. Topic of a fact, 150 facts: 5 and 4 clear errors in two runs, Claude 5 and 4. Detection with the Opus verifier after it: 23 of 30 pairs reviewed as real kept (Claude 23 and 22), 10 of 30 reviewed as false (Claude 8 and 10), no hit on 200 random pairs. Claude had found the reviewed pairs first, and Muse ran the detection once.
+- **What stays on Claude.** Labels and summaries: a fault in 9 of 40 topics, Claude 4. Verifier golden: 135 of 153, Claude 149. Audit golden: 133 of 149, Claude 144, and 5 of 28 real contradictions removed, Claude none. Grouping: 7 % wrong groups, Opus 1 %.
+- **To know.** The detector sends one pair per call for a task of the box, also in the calls Claude takes during an outage: they then cost more than the four pairs per call of `claude-team`. A call takes about 4 seconds, one at a time (`LLM_LOCAL_PARALLEL`).
+- **Before turning it on.** The CPU of the box passed 88 °C three times in ten minutes under these calls: fix its cooling, then run the detection comparison a second time.
+
 ## 2026-12-28: The tweets come from SocialData
 
 - **State found.** twitterapi.io, the only source of tweets, closed for good on 2026-12-19 (HTTP 410). Every collection failed after that and no tweet came in; the digest did not name the cause, because its credit line leaves out a balance it cannot read.

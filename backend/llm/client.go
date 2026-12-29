@@ -177,6 +177,11 @@ func FailedCallError(primaryErr, fallbackErr error) error {
 // attempt (used for Cloudflare-Access on the primary). provider labels the
 // endpoint for the credit-error callback (e.g. "primary" vs "openrouter").
 func (c *BaseLLMClient) sendWithRetry(ctx context.Context, provider, apiURL, apiKey string, extraHeaders map[string]string, payloadBytes []byte) ([]byte, error) {
+	return c.sendWithBackoff(ctx, createDefaultBackoffPolicy(ctx), provider, apiURL, apiKey, extraHeaders, payloadBytes)
+}
+
+// sendWithBackoff is sendWithRetry with the retry policy bo.
+func (c *BaseLLMClient) sendWithBackoff(ctx context.Context, bo backoff.BackOff, provider, apiURL, apiKey string, extraHeaders map[string]string, payloadBytes []byte) ([]byte, error) {
 	var respBodyBytes []byte
 	var httpStatus int
 
@@ -251,7 +256,6 @@ func (c *BaseLLMClient) sendWithRetry(ctx context.Context, provider, apiURL, api
 		log.Warn().Err(err).Dur("retry_after", d).Str("url", apiURL).Msg("Retrying LLM API request")
 	}
 
-	bo := createDefaultBackoffPolicy(ctx)
 	err := backoff.RetryNotify(operation, bo, notify)
 
 	if err != nil {
@@ -315,6 +319,11 @@ type ProviderConfig struct {
 
 // ChatRequest is the OpenAI-compatible chat completion request.
 type ChatRequest struct {
+	// Usable, when set, reports whether the caller can read an answer. It is
+	// not sent. On a local-first task Claude takes the call when it says no
+	// (localFirst); elsewhere nothing reads it.
+	Usable func(content string) bool `json:"-"`
+
 	Model          string          `json:"model"`
 	Messages       []ChatMessage   `json:"messages"`
 	Temperature    float64         `json:"temperature"`
