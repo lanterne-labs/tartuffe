@@ -30,6 +30,12 @@ This file tracks high-level changes to the codebase, lessons learned, and mistak
 - **Pieces, not whole pages.** Muse with a 128k context gave 31 facts for the four longest texts read whole, and 77 in pieces of 16,000 characters: a call gives a short list whatever the length of the text.
 - **Not done.** A new fact of a candidate still needs Claude for its grouping and its stance: while the seats are at their limit its document waits and is extracted again. Muse leaves the statement date out more often than Sonnet (127 of 189 facts, 67 of 203).
 
+## 2026-12-27: The Telegram bot token no longer reaches the logs
+
+- **State found.** The Telegram API takes the bot token in the path of the URL, and `net/http` quotes the whole URL in a transport error. When a send failed on the network, the digest and the worker logged that error, with the token and the message.
+- **What.** `TelegramNotifier.Send` drops the URL from the error and keeps its cause (`withoutURL`, `backend/alerting/telegram.go`). The same holds when the URL cannot be built, for example with a line break at the end of the token.
+- **Lesson.** The redaction of the search keys (`search.redactSecrets`) knows query parameters only. A secret in the path needs the URL dropped.
+
 ## 2026-12-26: The digest tells a page reader out of credit from one that reads again
 
 - **State found.** The paid page reader had no credit since 10 December and 2,867 news pages waited. The digest's line (2026-12-15) knew only how many pages wait: under 50 it said nothing of a reader without credit, and once credit is added it would go on asking for it until the backlog is under 50, at 20 pages a run.
