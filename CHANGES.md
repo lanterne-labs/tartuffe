@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-29: The candidates' tweets are read within 15 minutes
+
+- **Why.** The daily collection stores a statement about a day after it was made: too late for a tool that reacts to the news.
+- **What.** The worker reads the new tweets of the candidates every 15 minutes, and every 30 those of 21 media, mainstream and independent, that name a candidate, from 07:00 to 23:00 in Paris (`twitter.Live`). They go into `live_tweets`, apart from `source_documents`: no fact comes from them, and a media tweet has no `person_id`, only the candidates it names (`live_tweet_mentions`). `LIVE_TWEETS_MONTHLY_USD` (default 5) is a limit per month, checked before each request.
+- **Cost.** A search that finds nothing is paid like one tweet, so the accounts share a few long queries (512 characters at most), and each starts after the last tweet it read (`since_id`, `live_tweet_marks`).
+- **To know.** X can index a tweet a few seconds late, behind the mark: the live reading then misses it, and the daily collection still reads a candidate's. A candidate with a surname that many bear is searched by full name (`commonSurnames`).
+
 ## 2026-12-28: The tweets come from SocialData
 
 - **State found.** twitterapi.io, the only source of tweets, closed for good on 2026-12-19 (HTTP 410). Every collection failed after that and no tweet came in; the digest did not name the cause, because its credit line leaves out a balance it cannot read.

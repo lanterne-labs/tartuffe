@@ -44,8 +44,14 @@ type socialDataTweet struct {
 	} `json:"user"`
 	ReplyTo   *string         `json:"in_reply_to_status_id_str"`
 	Retweeted json.RawMessage `json:"retweeted_status"`
-	Views     int             `json:"views_count"`
-	Likes     int             `json:"favorite_count"`
+	Quoted    *struct {
+		FullText string `json:"full_text"`
+		User     struct {
+			ScreenName string `json:"screen_name"`
+		} `json:"user"`
+	} `json:"quoted_status"`
+	Views int `json:"views_count"`
+	Likes int `json:"favorite_count"`
 }
 
 func (t socialDataTweet) tweet() Tweet {
@@ -61,29 +67,41 @@ func (t socialDataTweet) tweet() Tweet {
 // FetchTweets implements TweetFetcher.
 func (s *SocialData) FetchTweets(ctx context.Context, query string, opts FetchOptions) ([]Tweet, error) {
 	return searchAll(ctx, s.api.name, query, opts, func(ctx context.Context, query, cursor string) (searchPage, error) {
-		params := url.Values{"query": {query}, "type": {"Latest"}}
-		if cursor != "" {
-			params.Set("cursor", cursor)
-		}
-		var answer struct {
-			Tweets []socialDataTweet `json:"tweets"`
-			Next   string            `json:"next_cursor"`
-		}
-		if err := s.api.call(ctx, http.MethodGet, "/twitter/search?"+params.Encode(), nil, &answer); err != nil {
+		found, next, err := s.searchOnce(ctx, query, cursor)
+		if err != nil {
 			return searchPage{}, err
 		}
-		if answer.Tweets == nil {
-			return searchPage{}, &AnswerError{Service: s.api.name, Missing: "tweets"}
-		}
-		page := searchPage{next: answer.Next}
-		for _, t := range answer.Tweets {
-			if t.ID == "" {
-				return searchPage{}, &AnswerError{Service: s.api.name, Missing: "id_str"}
-			}
+		page := searchPage{next: next}
+		for _, t := range found {
 			page.tweets = append(page.tweets, t.tweet())
 		}
 		return page, nil
 	})
+}
+
+// searchOnce reads one page of a search, newest tweet first, and the cursor
+// of the next one.
+func (s *SocialData) searchOnce(ctx context.Context, query, cursor string) ([]socialDataTweet, string, error) {
+	params := url.Values{"query": {query}, "type": {"Latest"}}
+	if cursor != "" {
+		params.Set("cursor", cursor)
+	}
+	var answer struct {
+		Tweets []socialDataTweet `json:"tweets"`
+		Next   string            `json:"next_cursor"`
+	}
+	if err := s.api.call(ctx, http.MethodGet, "/twitter/search?"+params.Encode(), nil, &answer); err != nil {
+		return nil, "", err
+	}
+	if answer.Tweets == nil {
+		return nil, "", &AnswerError{Service: s.api.name, Missing: "tweets"}
+	}
+	for _, t := range answer.Tweets {
+		if t.ID == "" {
+			return nil, "", &AnswerError{Service: s.api.name, Missing: "id_str"}
+		}
+	}
+	return answer.Tweets, answer.Next, nil
 }
 
 // FetchTweetsByIDs implements RedateFetcher, in calls of lookupIDsPerCall ids.
