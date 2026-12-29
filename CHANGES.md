@@ -2,6 +2,13 @@
 
 This file tracks high-level changes to the codebase, lessons learned, and mistakes to avoid.
 
+## 2026-12-29: The candidates' tweets are read within 15 minutes
+
+- **Why.** The daily collection stores a statement about a day after it was made: too late for a tool that reacts to the news.
+- **What.** The worker reads the new tweets of the candidates every 15 minutes, and every 30 those of 21 media, mainstream and independent, that name a candidate, from 07:00 to 23:00 in Paris (`twitter.Live`). They go into `live_tweets`, apart from `source_documents`: no fact comes from them, and a media tweet has no `person_id`, only the candidates it names (`live_tweet_mentions`). `LIVE_TWEETS_MONTHLY_USD` (default 5) is a limit per month, checked before each request; the media can use 60 % of it.
+- **Cost.** A search that finds nothing is paid like one tweet, so the accounts share a few long queries (512 characters at most), and each starts after the last tweet it read (`since_id`, `live_tweet_marks`).
+- **To know.** X can index a tweet a few seconds late, behind the mark: the live reading then misses it, and the daily collection still reads a candidate's. A media tweet counts for a candidate only with their full name or account, or with a surname that is theirs alone (`ownSurnames`): "Attal" is also an actor. An account that another person of the database has too is not read.
+
 ## 2026-12-28: The GPU box can choose topics and find contradictions, with Claude behind it
 
 - **What.** `LLM_LOCAL_TASKS=stance-assign,detect` sends these two tasks to the GPU box first, on the profiles `claude-team` and `local-extract`. Not set, nothing changes. When the box is away, keeps a call waiting for more than 90 seconds, refuses a request or gives a reply that is empty, cut or unreadable for the caller, Claude takes the call with the settings it had before (`backend/llm/local_first.go`). After an outage (two failed tries, an unknown key, or five calls in a row without a usable answer) the calls skip the box for 15 minutes, then one call tries it again. They never go to OpenRouter, whose model was not measured. Any other task in the list is refused at the start.
